@@ -106,7 +106,7 @@ async def routes(host, step, refs):
     assert compare(allowed[0][0], allowed[1][0])['match'] == 'retained_prefix'
     paths = [str(r[1]) for r in allowed]
     options = dict(paths=paths, elevation_unit='ft')
-    timing = host.clients['gpx'][1]['summarize_timing'].inputSchema['properties']
+    timing = host.clients['gpx'][1]['summarize_timing'].input_schema['properties']
     assert 'elevation_unit' not in timing
     await host.call('gpx', 'summarize_timing', **{k: v for k, v in options.items() if k in timing})
     result = await host.call('gpx', 'summarize_gpx', **options)

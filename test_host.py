@@ -14,8 +14,8 @@ class Coordinator(IsolatedAsyncioTestCase):
             root = Path(folder).resolve()
             state = root / 'state.json'
             roots = {'job': root}
-            desc = SimpleNamespace(inputSchema={}, outputSchema={})
-            info = SimpleNamespace(serverInfo=SimpleNamespace(version='1'), protocolVersion='test')
+            desc = SimpleNamespace(input_schema={}, output_schema={})
+            info = SimpleNamespace(server_info=SimpleNamespace(version='1'), protocol_version='test')
             clients = {'metadata': (None, {'inspect_file': desc}, info)}
             host = Host(clients, roots, {}, state)
             step = Step(id='one', server='metadata', tool='inspect_file', depends=[], role='check',
@@ -45,7 +45,7 @@ class Coordinator(IsolatedAsyncioTestCase):
             resumed.verify()
             with self.assertRaisesRegex(Rejected, 'policy_changed'):
                 Host(clients, roots, {'new': True}, state).plan(plan)
-            desc.inputSchema = {'required': ['new']}
+            desc.input_schema = {'required': ['new']}
             with self.assertRaisesRegex(Rejected, 'contract_changed'):
                 resumed.plan(plan)
             (root / 'one').write_text('changed')

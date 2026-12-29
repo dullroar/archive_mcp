@@ -81,10 +81,10 @@ class Handoff(IsolatedAsyncioTestCase):
                 await check()
 
     async def test_underlying_error(self):
-        session = NS(call_tool=AsyncMock(return_value=NS(isError=True, structuredContent={
+        session = NS(call_tool=AsyncMock(return_value=NS(is_error=True, structured_content={
             'code': 'invalid_input', 'message': 'private'})))
-        clients = {'vips': (session, {'crop_image': NS(inputSchema={}, outputSchema=None)},
-                            NS(serverInfo=NS(version='1'), protocolVersion='v'))}
+        clients = {'vips': (session, {'crop_image': NS(input_schema={}, output_schema=None)},
+                            NS(server_info=NS(version='1'), protocol_version='v'))}
         host = Host(clients, {'job': self.base}, {}, self.base / 'state')
         with self.assertRaises(ToolFailure) as caught:
             await host.call('vips', 'crop_image')
@@ -114,10 +114,10 @@ class Handoff(IsolatedAsyncioTestCase):
     async def test_discovery_pages_and_private_diagnostics(self):
         from host import _diagnostics, _tools
 
-        desc = NS(name='preflight_publish', inputSchema={'private': str(self.base)}, outputSchema=None)
-        other = NS(name='get_info', inputSchema={}, outputSchema=None)
-        info = NS(protocolVersion='protocol', serverInfo=NS(version='private'))
-        pages = [NS(tools=[other], nextCursor='next'), NS(tools=[desc], nextCursor=None)]
+        desc = NS(name='preflight_publish', input_schema={'private': str(self.base)}, output_schema=None)
+        other = NS(name='get_info', input_schema={}, output_schema=None)
+        info = NS(protocol_version='protocol', server_info=NS(version='private'))
+        pages = [NS(tools=[other], next_cursor='next'), NS(tools=[desc], next_cursor=None)]
         tools = await _tools(NS(list_tools=AsyncMock(side_effect=pages)))
         report = _diagnostics('vips', tools, info, {}, ['get_info'])
         self.assertEqual(report['client_missing'], ['preflight_publish'])
@@ -127,7 +127,7 @@ class Handoff(IsolatedAsyncioTestCase):
         fresh = _diagnostics('vips', dict(reversed(tools.items())), info, {}, list(tools))
         self.assertEqual(fresh['client_discovery'], 'current')
         self.assertEqual(fresh['contract_fingerprint'], report['contract_fingerprint'])
-        desc.inputSchema = {}
+        desc.input_schema = {}
         changed = _diagnostics('vips', tools, info, {}, None)
         self.assertEqual(changed['client_discovery'], 'unknown')
         self.assertNotEqual(changed['contract_fingerprint'], report['contract_fingerprint'])

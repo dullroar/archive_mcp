@@ -36,8 +36,8 @@ async def main():
             async with connect('archive', Path(__file__).resolve().parent, env, base) as (client, tools, info):
                 async def call(name, **args):
                     result = await client.call_tool(name, args)
-                    assert not result.isError, result.content
-                    return result.structuredContent
+                    assert not result.is_error, result.content
+                    return result.structured_content
                 assert len(tools) == 10
                 assert (await call('list_roots'))['input_roots'] == [str(src)]
                 assert (await call('capabilities'))['input_roots'] == ['fixture']
