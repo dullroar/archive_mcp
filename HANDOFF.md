@@ -216,3 +216,79 @@ Occasion review selects accepted observations even if a native warning
 limits other evidence. Inspect reason_codes, unavailable_fields and
 unavailable_observations. A fraction retains digits and precision in
 date_evidence. An incomplete alternative cannot override a usable date.
+
+## MCP-38 to MCP-40 — Review frames, prior previews and burst decisions
+
+Run the adapters in `review.py` in a trusted local workspace. Use the
+same private job root for FFmpeg and VIPS. Stage sources first. Keep the
+selection, receipts and prior preview records outside the exported page.
+
+### Video frames
+
+```python
+from host import artifact
+from review import video_thumbnail
+
+source = artifact(host.roots, 'job', 'clip.mp4', 'video/mp4', 'intake', 'clip-1')
+receipt = await video_thumbnail(host, source, 'frame.jpg', 1.19)
+frame = receipt['outputs'][0]['frame']
+```
+
+Use a new JPEG name. FFmpeg measures the time of the selected frame.
+VIPS must decode the saved JPEG and confirm its dimensions. The receipt
+includes requested and actual seconds, width, height and the file digest.
+Use the same state file to resume. A changed file invalidates the receipt.
+If readback fails, inspect the derivative before you try a new name.
+
+### Sparse review
+
+Pass one to 32 records in selection order. Give each occurrence its own
+`id`, even for repeated files. Set `root` to `job`. Use a relative `path`
+and the original `sha256`. Use a trusted index of successful rows from
+`visual.previews` for prior results.
+
+```python
+from review import sparse_review
+
+prior = {row['id']: row for row in saved['rows']}
+report = await sparse_review(host, records, 'review', prior)
+```
+
+Resume with the same list and `start_index=report['next_index']` if the
+index has a value. Keep the VIPS status and reason. Only a decoder or
+profile failure can use a prior preview. The host checks the occurrence,
+both digests, the current files and the decoded dimensions. A verified
+row has `prior_preview` set to `verified` and a `preview` with provenance
+and dimensions. A denial cannot use a prior preview.
+
+### Burst labels
+
+Build a frozen selection from the original manifest. Use a separate target
+for each occurrence. Set a group only for an explicit human review group.
+
+```python
+from review import Selection, Target
+
+selection = Selection(job, tuple(
+    Target(r['id'], r['path'], r['sha256'], r['number'], r.get('group'))
+    for r in manifest
+), frozenset({'animal', 'other', 'unsure'}))
+labels = selection.labels(export)
+```
+
+Use the allowed choices from the review page. Pass the parsed version 1
+export with its complete list of decisions. Each row contains `target_id`,
+`sha256`, `number`, `proposed` and `decision`. The proposal is advisory.
+The host checks all current file digests before it returns the label map.
+Replace the previous map as a unit. Omitted occurrences have no label.
+
+Use `selection.choose(export, target_id, label, group=True)` for a group.
+Use the returned export for the next choice. Omit `group` to override
+one occurrence. Pass `None` to undo. These calls change no files and
+grant no permission to move, replace or delete a file.
+
+### Integration check
+
+Run `python review_fixture.py <repos>` with the Archive environment.
+Supply the parent of the FFmpeg and VIPS checkouts. Install FFmpeg with
+libx264 on PATH. The test uses synthetic media and temporary storage.
