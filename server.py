@@ -8,12 +8,13 @@ from typing import Any, Annotated, Literal
 from mcp.server.fastmcp import FastMCP
 from pydantic import BaseModel, ConfigDict, Field
 
+import mcp_fs_policy as fs
 import archives
 import extraction
 import intake
 
 mcp = FastMCP('archive', log_level='WARNING')
-VERSION = '0.1.0'
+VERSION = '0.2.0'
 Identifier = Annotated[str, Field(min_length=1, max_length=128)]
 Name = Annotated[str, Field(min_length=1, max_length=2048)]
 Token = Annotated[str, Field(pattern='^[a-f0-9]{64}$')]
@@ -24,7 +25,7 @@ Count = Annotated[int, Field(ge=1, le=intake.PAGE)]
 class Input(BaseModel):
     model_config = ConfigDict(extra='forbid', strict=True)
     id: Identifier
-    root: Identifier
+    root: Identifier = 'default'
     path: Name
 
 
@@ -47,7 +48,13 @@ def guarded(fn):
             return {'error': 'invalid_archive'}
         except (ValueError, OSError) as exc:
             return {'error': intake.error(exc)}
-    return mcp.tool(structured_output=True)(invoke)
+    return mcp.tool(structured_output=True)(fs.scoped(invoke))
+
+
+@mcp.tool(structured_output=True)
+def list_roots() -> dict[str, Any]:
+    """Discover local roots and currently mounted removable storage."""
+    return fs.list_roots(*intake.configured())
 
 
 def page(rows, start, limit):
@@ -63,7 +70,7 @@ def capabilities() -> dict[str, Any]:
     """Show effective aliases, path forms, backend and restrictions."""
     return {'version': VERSION, 'backend': 'stdlib zipfile ' + sys.version.split()[0],
             'input_roots': sorted(intake.roots()), 'output_roots': ['derivatives'] if intake.output() else [],
-            'paths': 'exact relative with /, no globs', 'page': intake.PAGE,
+            'paths': 'absolute or root-relative, no globs', 'page': intake.PAGE,
             'inputs': intake.MAX_INPUTS, 'parts': extraction.MAX_PARTS,
             'inventory_depth': intake.MAX_DEPTH, 'max_entries': archives.MAX_ENTRIES,
             'expanded_bytes': archives.MAX_EXPANDED, 'nested_bytes': archives.MAX_NESTED,
@@ -74,7 +81,7 @@ def capabilities() -> dict[str, Any]:
 
 
 @guarded
-def inventory(root: Identifier, directory: str = '', after: str = '', limit: Count = 100) -> dict[str, Any]:
+def inventory(root: Identifier = 'default', directory: str = '', after: str = '', limit: Count = 100) -> dict[str, Any]:
     """Resume a lexical walk with the returned after cursor on a stable tree."""
     return intake.walk(root, directory, after, limit)
 

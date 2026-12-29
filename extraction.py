@@ -7,8 +7,9 @@ import tempfile
 import unicodedata
 from pathlib import Path
 
+import mcp_fs_policy as fs
 import archives
-from intake import digest, identity, output, plain, require
+from intake import digest, identity, output, plain, require, source
 
 MAX_PARTS = 32
 
@@ -66,7 +67,14 @@ def build(items, routes=False, selected=None):
         rows = [r for r in rows if r['id'] in ids]
         require(len(rows) == len(ids) == len(selected) > 0, 'selection')
     destinations(rows)
-    tag = identity(['extract-v1', sources, rows])
+    base = output()
+    origins = [source(i) for i in items]
+    tag = identity(['extract-v2', str(base), list(map(str, origins)), sources, rows])
+    folder = base / ('job-' + tag[:24])
+    require(not any(p.is_relative_to(folder) for p in origins), 'overlap')
+    for row in rows:
+        if row['status'] == 'ok':
+            fs.check(folder / row['destination'], output=True)
     return {'token': tag, 'rows': rows, 'rejected': sum(r['status'] != 'ok' for r in rows),
             'bytes': sum(r['size'] for r in rows if r['status'] == 'ok'),
             'folder': 'job-' + tag[:24]}
@@ -91,7 +99,7 @@ def checked(parent, name, folder, create):
 
 
 def publish(parent, name, expected, writer):
-    """Use a same-volume hard link for atomic, no-clobber publication."""
+    """Publish atomically without replacing existing files."""
     with tempfile.NamedTemporaryFile(dir=parent, delete=False) as tmp:
         stage = Path(tmp.name)
         try:
@@ -105,9 +113,9 @@ def publish(parent, name, expected, writer):
     try:
         require(digest(stage) == expected, 'readback')
         require(not checked(parent, name, False, True)[1], 'collision')
-        os.link(stage, parent / name)
+        fs.publish(stage, parent / name)
     finally:
-        stage.unlink()
+        stage.unlink(missing_ok=True)
 
 
 def apply(items, token, routes=False, selected=None, verify=False, limit=None):

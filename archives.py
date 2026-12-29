@@ -96,7 +96,7 @@ def visit(item, mode='list', callback=None, deep=False, budget=None):
                            compressed=info.compress_size, unix_mode=info.external_attr >> 16,
                            timestamp=list(info.date_time), directory=info.is_dir(), status='ok')
                 if mode != 'routes':
-                    row.update(root=item['root'], path=item['path'])
+                    row.update(root=item.get('root', 'default'), path=item['path'])
                 try:
                     name = safe(info)
                 except Rejected as exc:

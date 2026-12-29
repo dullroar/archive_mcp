@@ -1,4 +1,6 @@
 """Local-only source authorization, inventories and occurrence evidence."""
+import mcp_fs_policy as fs
+import mcp_windows
 import hashlib
 import json
 import os
@@ -12,7 +14,6 @@ MAX_INPUTS = 10000
 MAX_DEPTH = 64
 MAX_BYTES = 64 * 1024**3
 BLOCK = 1024**2
-RECALL = 0x1000 | 0x40000 | 0x400000
 REPARSE = 0x400
 
 
@@ -26,7 +27,7 @@ def require(ok, code):
 
 
 def error(exc):
-    if isinstance(exc, Rejected):
+    if isinstance(exc, (Rejected, fs.Denied)):
         return str(exc)
     if isinstance(exc, PermissionError):
         return 'permission_denied'
@@ -47,8 +48,9 @@ def component(name):
 def plain(path):
     info = path.lstat()
     attrs = getattr(info, 'st_file_attributes', 0)
-    require(not attrs & RECALL, 'placeholder')
-    require(not attrs & REPARSE and not stat.S_ISLNK(info.st_mode), 'link')
+    if attrs & REPARSE:
+        require(mcp_windows.cloud(getattr(info, 'st_reparse_tag', 0)), 'link')
+    require(not stat.S_ISLNK(info.st_mode), 'link')
     require(stat.S_ISDIR(info.st_mode) or stat.S_ISREG(info.st_mode), 'special')
     return info
 
@@ -56,12 +58,15 @@ def plain(path):
 def directory(value):
     path = Path(value)
     require(path.is_absolute(), 'invalid_root')
+    fs.check(path)
     plain(path)
     require(path.is_dir(), 'invalid_root')
     return path.resolve(strict=True)
 
 
 def roots():
+    if 'ARCHIVE_INPUT_ROOTS' not in os.environ:
+        return {'default': Path.home()}
     raw = json.loads(os.environ.get('ARCHIVE_INPUT_ROOTS', '{}'))
     require(isinstance(raw, dict) and 0 < len(raw) <= 16, 'invalid_roots')
     require(all(re.fullmatch('[a-z][a-z0-9_]{0,31}', k) and isinstance(v, str)
@@ -69,11 +74,31 @@ def roots():
     return {k: directory(v) for k, v in raw.items()}
 
 
+def configured():
+    inputs = list(roots().values()) if 'ARCHIVE_INPUT_ROOTS' in os.environ else None
+    dest = os.environ.get('ARCHIVE_OUTPUT_ROOT')
+    return inputs, [directory(dest)] if dest is not None else None
+
+
 def output():
-    path = directory(os.environ.get('ARCHIVE_OUTPUT_ROOT', ''))
-    for source in roots().values():
-        require(not path.is_relative_to(source) and not source.is_relative_to(path), 'overlap')
+    inputs, outputs = configured()
+    base, rel = fs.locate('.', roots=outputs, output=True)
+    path = directory(base / rel)
+    for src in inputs or []:
+        require(not path.is_relative_to(src) and not src.is_relative_to(path), 'overlap')
     return path
+
+
+def selection(root, name, discover=False):
+    configured_roots = roots()
+    if root == 'default':
+        allowed = list(configured_roots.values()) if 'ARCHIVE_INPUT_ROOTS' in os.environ else None
+    else:
+        require(root in configured_roots, 'unknown_root')
+        allowed = [configured_roots[root]]
+    require('..' not in Path(name).parts, 'unsafe_path')
+    base, rel = fs.locate(name or '.', roots=allowed, discover=discover)
+    return base, locate(base, rel.as_posix()) if rel.parts else base
 
 
 def locate(base, name):
@@ -86,9 +111,7 @@ def locate(base, name):
 
 
 def source(item):
-    base = roots().get(item['root'])
-    require(base is not None, 'unknown_root')
-    return locate(base, item['path'])
+    return selection(item.get('root', 'default'), item['path'])[1]
 
 
 def revision(path):
@@ -138,9 +161,7 @@ def manifest(items, start=0, previous=None, hashes=False):
 
 def walk(root, directory_name, after='', limit=PAGE):
     """Resume in lexical tuple order. Revisit parents, never follow links."""
-    base = roots().get(root)
-    require(base is not None, 'unknown_root')
-    folder = locate(base, directory_name) if directory_name else base
+    base, folder = selection(root, directory_name, discover=True)
     cursor = tuple(after.split('/')) if after else ()
     budget = MAX_INPUTS
 
@@ -157,8 +178,10 @@ def walk(root, directory_name, after='', limit=PAGE):
             if parts < cursor and parts != cursor[:len(parts)]:
                 continue
             rel = '/'.join(parts)
-            row = {'id': identity([root, rel]), 'root': root, 'path': rel}
+            row = {'id': identity([root, str(base), rel]), 'root': root,
+                   'path': str(child) if Path(directory_name).is_absolute() else rel}
             try:
+                fs.check(child, discover=True)
                 component(name)
                 info = plain(child)
                 if stat.S_ISDIR(info.st_mode):
@@ -166,6 +189,8 @@ def walk(root, directory_name, after='', limit=PAGE):
                     continue
                 row.update(status='ok', size=info.st_size, modified_ns=info.st_mtime_ns)
             except (OSError, ValueError) as exc:
+                if isinstance(exc, fs.Denied) and exc.code in ('hidden', 'protected_path', 'system'):
+                    continue
                 if isinstance(exc, Rejected) and str(exc) == 'directory_limit':
                     raise
                 row['status'] = error(exc)
@@ -173,7 +198,8 @@ def walk(root, directory_name, after='', limit=PAGE):
                 yield row
 
     rows = list(islice(visit(folder, 0), limit + 1))
-    return {'rows': rows[:limit], 'next': rows[limit - 1]['path'] if len(rows) > limit else None}
+    return {'rows': rows[:limit], 'next': (Path(rows[limit - 1]['path']).relative_to(base).as_posix()
+                   if Path(directory_name).is_absolute() else rows[limit - 1]['path']) if len(rows) > limit else None}
 
 
 def duplicates(rows):

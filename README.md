@@ -17,7 +17,7 @@ py -3.14 -m venv .venv
 
 For WSL use python3 and .venv/bin/python. Smoke tests use synthetic temporary roots, including a second stdio process for restart. No registration is needed. See [discovery](DISCOVERY.md) for the existing fleet.
 
-After separate approval and deployment, add one stdio server named archive. For Windows Claude the proposed entry is below. In Codex use the same command and args in mcp_servers.archive and the environment values in mcp_servers.archive.env. Substitute real absolute paths locally. Use an existing private NTFS output directory on a volume with hard links. Keep it disjoint from every read root. Never grant access to the user profile by default.
+For a restricted deployment, register one stdio server named archive. This Windows example restricts both roots. In Codex use the same command and args in mcp_servers.archive and the environment values in mcp_servers.archive.env. Substitute real absolute paths locally. Use an existing private output directory. Keep configured roots disjoint. Omit both variables for dynamic local storage.
 
 ```json
 {
@@ -32,13 +32,13 @@ After separate approval and deployment, add one stdio server named archive. For 
 }
 ```
 
-Restart the server process and refresh tool discovery. Expect capabilities version 0.1.0 and nine tools. To roll back, remove only that new registration and restart. Leave sources and derivatives in place.
+Restart the server process and refresh tool discovery. Expect capabilities version 0.2.0 and ten tools. To roll back, remove only that new registration and restart. Leave sources and derivatives in place.
 
 ## Intake
 
-1. Call capabilities. Use inventory for a stable directory. Pass next as after. Start again if the tree changes. Input names are literal forward-slash relative paths. Supply objects like `{"id":"part-1","root":"intake","path":"example.zip"}`. Keep IDs unique and opaque. Page inspect_manifest with the same ordered items and the next offset. Retain the manifest digest and pass previous revisions by ID for a new scan. Changed content needs a fresh review.
+1. Call capabilities. Use inventory for a stable directory. Pass next as after. Start again if the tree changes. Use absolute paths or literal forward-slash relative paths. Omit root for the default directory. With configured aliases you can select one by name. Supply objects like `{"id":"part-1","root":"intake","path":"example.zip"}`. Keep IDs unique and opaque. Page inspect_manifest with the same ordered items and the next offset. Retain the manifest digest and pass previous revisions by ID for a new scan. Changed content needs a fresh review.
 2. inspect_archive identifies the container. list_members takes independent parts. Use mode list for ordinal records, hash for verified bytes, albums for candidate JSON links, or routes for nested GPX and KML. Names are untrusted data. Keep full results local. Check errors and per-row status before using results. compare_archives also accepts loose inputs. A repeated byte count does not imply reclaimable space.
-3. For plan_extraction use items and optionally selected occurrence IDs. Set routes for nested route exports. Review every page, rejected entry, path mapping and total uncompressed bytes. The estimate excludes filesystem overhead, ledger and private scratch. Rejected entries block application until you explicitly select a safe subset. Send the identical selection and approved token to extract. The server rehashes sources and recomputes the plan. It creates at most limit new member files per call. Repeat until verified. Run verify_extraction with the same selection. Keep ledger.jsonl with the output. Do not retire a source on this evidence alone.
+3. For plan_extraction use items and optionally selected occurrence IDs. Set routes for nested route exports. Review every page, rejected entry, path mapping and total uncompressed bytes. The estimate excludes filesystem overhead, ledger and private scratch. Rejected entries block application until you explicitly select a safe subset. Send the identical selection, input and output roots and approved token to extract. The token binds both locations. The server writes a separate job directory and rejects sources in that directory. The server rehashes sources and recomputes the plan. It creates at most limit new member files per call. Repeat until verified. Run verify_extraction with the same selection. Keep ledger.jsonl with the output. Do not retire a source on this evidence alone.
 
 ## Limits
 
@@ -46,3 +46,30 @@ Restart the server process and refresh tool discovery. Expect capabilities versi
 - Metadata in the ledger includes DOS timestamp fields and Unix modes. No executable permissions or original timestamps are applied. Project trees with overlong paths use a compact group with hashed filenames. The ledger preserves original hierarchy. Case and normalization collisions keep separate identities.
 - Use stable trusted root directories with no concurrent writers. Path checks reject links and junctions but do not provide an OS sandbox against hostile directory swaps. A process kill can leave an unlinked-from-the-ledger staging file. Review scratch locally. No automatic cleanup of unknown files.
 - Synchronous calls rescan inputs on each page or resume. Root walks allow 10,000 entries, depths through 64. No background tasks. Large selections may reach the result cap or client deadline. The server does not guarantee delivery of arbitrarily large duplicate groups. No backup-scale or live collection trials.
+
+## Local storage
+
+Use `list_roots()` to discover the permitted input and output directories.
+Relative paths start at the user profile unless the host sets narrower roots.
+Pass absolute local paths or set `input_root` and `output_root` for one call.
+A selected directory must exist. It restricts absolute paths on that call too.
+Use paths native to the server. Use forward slashes under WSL.
+
+The defaults include local temporary directories, AppData and mounted removable
+or USB storage. The server checks mounts again on the next call. It does not mount
+devices. A directory under /media or a non-system drive letter alone grants no access.
+Network shares, mapped drives, redirecting Windows reparse points, system files
+and known credential locations are denied. Keep the workspace free of concurrent
+writers. These checks do not isolate the process from other local programs.
+
+- Set `include_hidden=true` for hidden items. Protected paths stay blocked.
+- Set `allow_appdata_write=true` for AppData destinations outside temporary folders.
+- Set `allow_hydration=true` only for exact online-only files. The limit is 256 MiB
+  of declared file sizes per request. Scans do not hydrate placeholder files.
+- To enable Windows paths in WSL, the host sets `MCP_WSL_WINDOWS_PYTHON` to an
+  absolute WSL path to a trusted native Windows Python 3 executable. The server
+  queries local drive types and Windows attributes through that interpreter.
+  If the probe fails, Windows paths remain unavailable.
+
+The versioned policy ships as `mcp_fs_policy.py` and `mcp_windows.py` with a shared
+conformance suite. Keep these files identical across the six repositories.
