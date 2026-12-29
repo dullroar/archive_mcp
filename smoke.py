@@ -18,6 +18,7 @@ async def connect(name, repo, env, cwd, python=sys.executable):
                                   env={**env, 'PYTHONDONTWRITEBYTECODE': '1'}, cwd=str(cwd))
     async with stdio_client(params) as streams, ClientSession(*streams) as client:
         info = await client.initialize()
+        assert info.server_info.version, "Missing implementation version"
         tools = {t.name: t for t in (await client.list_tools()).tools}
         yield client, tools, info
 
