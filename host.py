@@ -4,6 +4,7 @@ import json
 import os
 import re
 import shutil
+import subprocess
 import tempfile
 from contextlib import AsyncExitStack, asynccontextmanager
 from pathlib import Path
@@ -11,6 +12,7 @@ from typing import Literal
 
 from jsonschema import Draft202012Validator
 from mcp import ClientSession
+from mcp.types import PaginatedRequestParams
 from pydantic import BaseModel, ConfigDict, Field
 
 import mcp_fs_policy as fs
@@ -20,7 +22,7 @@ from intake import Rejected, digest, identity, locate, plain, require
 ALLOWED = {
     'archive': {'capabilities', 'list_members', 'plan_extraction', 'extract', 'verify_extraction'},
     'metadata': {'capabilities', 'inspect_file', 'read_metadata', 'read_date_manifest', 'search_landmarks'},
-    'vips': {'crop_image', 'preflight_publish', 'get_info', 'thumbnail', 'create_contact_sheet', 'compose_overlay', 'image_histogram',
+    'vips': {'review_images', 'crop_image', 'preflight_publish', 'get_info', 'thumbnail', 'create_contact_sheet', 'compose_overlay', 'image_histogram',
              'capabilities', 'verify_decode', 'recover_preview'},
     'gpx': {'inspect_gpx', 'validate_gpx', 'export_points_csv', 'export_waypoints_csv', 'summarize_gpx', 'summarize_timing'},
     'ffmpeg': {'probe', 'convert_audio'},
@@ -73,10 +75,72 @@ class Manifest(Record):
     artifacts: dict[str, Artifact]
 
 
+class Fleet(dict):
+    """Live clients with a separate, shareable launch report."""
+    def __init__(self):
+        super().__init__()
+        self.diagnostics = {}
+
+
+def _revision(server, cwd):
+    """Identify a trusted checkout or fall back to the entry file alone."""
+    script = (Path(cwd) / server).resolve()
+    entry = digest(script)
+
+    def git(*args):
+        return subprocess.run(['git', '-C', str(script.parent), *args], stdin=subprocess.DEVNULL,
+                              stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, check=True,
+                              timeout=3, env=environment('archive')).stdout.strip()
+    try:
+        git('ls-files', '--error-unmatch', '--', script.name)
+        commit = git('rev-parse', '--verify', 'HEAD').decode('ascii')
+        if re.fullmatch(r'[a-f0-9]{40}|[a-f0-9]{64}', commit):
+            dirty = bool(git('status', '--porcelain', '--untracked-files=normal'))
+            return dict(revision=commit, revision_status='dirty' if dirty else 'clean', entry_sha256=entry)
+    except (OSError, subprocess.SubprocessError, UnicodeError):
+        pass
+    return dict(revision=None, revision_status='unavailable', entry_sha256=entry)
+
+
+async def _tools(session):
+    tools, seen = {}, set()
+    page = await session.list_tools()
+    while True:
+        for tool in page.tools:
+            require(tool.name not in tools and len(tools) < 512 and
+                    re.fullmatch(r'[A-Za-z0-9_.-]{1,128}', tool.name), 'invalid_discovery')
+            tools[tool.name] = tool
+        cursor = page.nextCursor
+        if cursor is None:
+            return tools
+        require(cursor not in seen and len(seen) < 32, 'invalid_discovery')
+        seen.add(cursor)
+        page = await session.list_tools(params=PaginatedRequestParams(cursor=cursor))
+
+
+def _diagnostics(name, tools, info, revision, bound):
+    schemas = {key: [tool.inputSchema, tool.outputSchema] for key, tool in tools.items()}
+    fingerprint = identity([info.protocolVersion, info.serverInfo.version, schemas])
+    approved = ALLOWED[name]
+    result = dict(revision, contract_fingerprint=fingerprint, available=sorted(tools),
+                  host_enabled=sorted(approved.intersection(tools)),
+                  server_missing=sorted(approved.difference(tools)),
+                  client_discovery='unknown')
+    if bound is not None:
+        require(isinstance(bound, (list, set, tuple, frozenset)) and
+                all(isinstance(t, str) for t in bound), 'invalid_client_tools')
+        missing = sorted(tools.keys() - set(bound))
+        result.update(client_missing=missing, client_discovery='mismatch' if missing or
+                      set(bound) - tools.keys() else 'current')
+    return result
+
+
 @asynccontextmanager
-async def fleet(commands, env, cwd, *, per_server=None, timeout=30):
+async def fleet(commands, env, cwd, *, per_server=None, timeout=30, client_tools=None, pins=None):
     """Launch trusted host commands with isolated environments and bounded discovery."""
-    clients = {}
+    clients = Fleet()
+    require(set(pins or {}) <= commands.keys(), 'unknown_pin')
+    require(set(client_tools or {}) <= commands.keys(), 'unknown_client')
     failure = None
     async with AsyncExitStack() as stack:
         for name, (python, server) in commands.items():
@@ -84,6 +148,15 @@ async def fleet(commands, env, cwd, *, per_server=None, timeout=30):
             if name == 'file_metadata':
                 name = 'metadata'
             require(name in ALLOWED and name not in clients, 'unknown_or_duplicate_server')
+            try:
+                revision = _revision(server, cwd)
+            except (OSError, ValueError):
+                failure = StartupError(name, python, 'entry_unavailable')
+                break
+            if pins and alias in pins and (revision['revision_status'] != 'clean'
+                                           or revision['revision'] != pins[alias]):
+                failure = Rejected('server_revision_mismatch')
+                break
             child_env = environment(name, env, (per_server or {}).get(alias))
             proc = None
             try:
@@ -92,7 +165,13 @@ async def fleet(commands, env, cwd, *, per_server=None, timeout=30):
                 session = await stack.enter_async_context(ClientSession(read, write))
                 async with asyncio.timeout(timeout):
                     info = await session.initialize()
-                    tools = {t.name: t for t in (await session.list_tools()).tools}
+                    tools = await _tools(session)
+                require(revision == _revision(server, cwd), 'server_changed')
+                clients.diagnostics[name] = _diagnostics(name, tools, info, revision,
+                                                         (client_tools or {}).get(alias))
+            except Rejected as exc:
+                failure = exc
+                break
             except StartupError as exc:
                 failure = exc
                 break
@@ -142,6 +221,7 @@ class Host:
 
     def __init__(self, clients, roots, policy, state):
         self.clients = clients
+        self.diagnostics = getattr(clients, 'diagnostics', {})
         self.roots = {}
         for alias, root in roots.items():
             root = Path(root)
@@ -155,7 +235,9 @@ class Host:
         contracts = {name: {tool: contract(clients, name, tool)
                             for tool in sorted(set(tools) & ALLOWED[name])}
                      for name, (_, tools, _) in clients.items()}
-        self.snapshot = identity([sorted((k, str(v)) for k, v in self.roots.items()), contracts])
+        launches = {k: [d['revision'], d['revision_status'], d['entry_sha256'], d['contract_fingerprint']]
+                    for k, d in self.diagnostics.items()}
+        self.snapshot = identity([sorted((k, str(v)) for k, v in self.roots.items()), contracts, launches])
         self.state = state
         self.receipts = {}
         self.cancelled = False

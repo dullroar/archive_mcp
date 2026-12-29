@@ -35,7 +35,7 @@ same arguments to make verified copies when needed. Consult the returned
 `staged` mapping before constructing the steps. A preflight creates no
 persistent outputs and reserves no space. A changed root invalidates
 previous receipts. Host.call surfaces structured ToolFailure codes.
-StartupError includes the server, interpreter and exit code when available.
+StartupError displays the server and exit code. Keep its interpreter attribute private.
 The transport discards child stderr and never prints the child environment.
 
 ## MCP-29 — Select occurrences
@@ -183,3 +183,36 @@ in seconds. A row in unknown_position can still match by time. Check
 coverage and the two status codes before interpreting a false flag.
 The adapter checks the IDs and omits coordinates, paths and camera IDs.
 It creates no placement decision.
+
+## MCP-37 — Inspect launch and date diagnostics
+
+Read `clients.diagnostics` inside the fleet context or `host.diagnostics`
+after constructing the host. Use the original command keys for both
+optional inputs below. The report uses metadata for file_metadata.
+
+```python
+async with fleet(commands, {}, job,
+                 pins={'vips': trusted_commit},
+                 client_tools={'vips': bound_tool_names}) as clients:
+    report = clients.diagnostics['vips']
+```
+
+- Supply a full trusted Git commit per pinned checkout. A pin requires a
+  clean checkout at that commit. The host rechecks after startup. Without
+  Git, an unpinned entry still has entry_sha256 and revision_status
+  unavailable. This digest covers only the entry file.
+- contract_fingerprint covers the protocol, implementation version and
+  all discovered tool names and input/output schemas. A changed launch
+  snapshot invalidates earlier host receipts. Revalidate old jobs.
+- available lists fresh tools. host_enabled lists the approved subset.
+  server_missing lists expected tools absent on the server. client_missing
+  lists tools the server offers but the supplied client list lacks. Check
+  client caching and filtering when client_discovery is mismatch. A current
+  result compares names only. With no bound list the result is unknown.
+- Share only the diagnostics mapping. Keep launch arguments, private
+  schema details, roots and environment settings in the local workspace.
+
+Occasion review selects accepted observations even if a native warning
+limits other evidence. Inspect reason_codes, unavailable_fields and
+unavailable_observations. A fraction retains digits and precision in
+date_evidence. An incomplete alternative cannot override a usable date.

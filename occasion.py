@@ -126,8 +126,18 @@ def _join(record, row, zone, override, include_place):
                 zone = _zone(place['timezone'])
             except ValueError:
                 result['warnings'].append('timezone_unavailable')
-    evidence = [dict(role=x['role'], source=x['source'], raw=x['raw']) for x in row.get('observations', [])
-                if x['role'] in (*ORDER[1:], 'offset', 'fraction', 'modification')]
+    evidence = []
+    if 'reason_codes' in row:
+        result['reason_codes'] = row['reason_codes']
+        result['unavailable_fields'] = row.get('unavailable_fields', {})
+    for observation in row.get('observations', []):
+        if observation.get('status', 'accepted') != 'accepted':
+            result.setdefault('unavailable_observations', []).append(
+                {k: observation[k] for k in ('role', 'source', 'code')})
+            continue
+        if observation['role'] in (*ORDER[1:], 'offset', 'fraction', 'modification'):
+            evidence.append({k: observation[k] for k in ('role', 'source', 'raw', 'digits', 'precision')
+                             if k in observation})
     result['date_evidence'] = evidence
     if override is not None:
         evidence.insert(0, dict(role='override', source='host_override', raw=override))

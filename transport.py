@@ -37,7 +37,7 @@ class StartupError(RuntimeError):
     def __init__(self, name, python, code):
         self.server, self.interpreter, self.exit_code = name, str(python), code
         display = f'0x{code & 0xffffffff:08X}' if isinstance(code, int) and abs(code) > 255 else str(code)
-        super().__init__(f'{name} ({python}) startup failed, exit={display}')
+        super().__init__(f'{name} startup failed, exit={display}')
 
 
 @asynccontextmanager
