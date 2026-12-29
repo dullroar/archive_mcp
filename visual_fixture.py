@@ -1,6 +1,5 @@
 """MCP-22, MCP-24. Run with the candidate vips Python in isolated scratch."""
 import asyncio
-import json
 import sys
 import tempfile
 import time
@@ -9,6 +8,7 @@ from pathlib import Path
 import pyvips
 from host import Host, fleet
 from visual import previews, sheets
+from visual_search import histogram_embedding
 
 
 async def main(repo):
@@ -32,6 +32,19 @@ async def main(repo):
         commands = {'vips': (sys.executable, repo / 'server.py')}
         async with fleet(commands, env, job) as clients:
             host = Host(clients, {'job': job}, {}, job / 'state.json')
+            # MCP-09 independent basename pairs have an explicit source mapping.
+            outputs = {}
+            for i in range(2):
+                overlay = f'legend-{1-i}.png'
+                (pyvips.Image.black(8, 8, bands=4) + [255, 50, 10, 128]).cast('uchar').pngsave(str(job / overlay))
+                base = ('source/good.png', 'source/other.jpg')[i]
+                out = f'pair{i}.png'
+                await host.call('vips', 'compose_overlay', input_path=base, overlay_path=overlay,
+                                output_file=out, inset=1)
+                info = await host.call('vips', 'get_info', input_path=out)
+                assert (info['width'], info['height']) == (640, 480)
+                outputs[(base, overlay)] = out
+            assert len(set(outputs.values())) == 2
             host.cancel()
             assert (await previews(host, records[:3]))['totals']['skipped'] == 3
             host = Host(clients, {'job': job}, {}, job / 'state.json')
@@ -49,6 +62,8 @@ async def main(repo):
             assert len(pages[0]['tiles']) == 3
             assert any('PARTIAL_PREVIEW_ONLY' in t['warnings'] for t in pages[0]['tiles'])
             selected = [r for r in warm['rows'] if r['status'] == 'successful']
+            embedding = await histogram_embedding(host, selected[0])
+            assert sum(embedding['values']) > 0
             (job / selected[0]['output']).write_bytes(b'changed')
             again = await previews(host, records, previous, recover=True)
             assert next(r for r in again['rows'] if r['id'] == selected[0]['id'])['reason'] == 'cache_changed'
