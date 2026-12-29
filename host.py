@@ -25,7 +25,7 @@ ALLOWED = {
     'vips': {'review_images', 'crop_image', 'preflight_publish', 'get_info', 'thumbnail', 'create_contact_sheet', 'compose_overlay', 'image_histogram',
              'capabilities', 'verify_decode', 'recover_preview'},
     'gpx': {'inspect_gpx', 'validate_gpx', 'export_points_csv', 'export_waypoints_csv', 'summarize_gpx', 'summarize_timing'},
-    'ffmpeg': {'probe', 'convert_audio'},
+    'ffmpeg': {'probe', 'convert_audio', 'generate_thumbnail'},
     'pandoc': {'pandoc_convert', 'list_pandoc_formats'},
 }
 for allowed in ALLOWED.values():
@@ -38,6 +38,13 @@ class Record(BaseModel):
     model_config = ConfigDict(extra='forbid', strict=True)
 
 
+class Frame(Record):
+    requested_seconds: float = Field(ge=0, le=1800)
+    actual_seconds: float = Field(ge=0, le=1800)
+    width: int = Field(ge=1, le=1280)
+    height: int = Field(ge=1, le=1280)
+
+
 class Artifact(Record):
     root: str
     path: str
@@ -47,6 +54,7 @@ class Artifact(Record):
     producer: str
     occurrence: str
     lifetime: Literal['job', 'retained']
+    frame: Frame | None = None
 
     def verify(self, roots):
         require(self.root in roots, 'unknown_root')
@@ -197,6 +205,9 @@ class ToolFailure(Rejected):
         if not isinstance(code, str) or not re.fullmatch('[a-z][a-z0-9_]{0,63}', code):
             code = 'tool_failed'
         self.server, self.tool, self.code = server, tool, code
+        stage = error.get('stage') if isinstance(error, dict) else None
+        if tool == 'generate_thumbnail' and stage in ('source_probe', 'seek', 'encode', 'derivative_probe', 'publish'):
+            code = f'{stage}.{code}'
         super().__init__(f'{server}.{tool}.{code}')
 
 
