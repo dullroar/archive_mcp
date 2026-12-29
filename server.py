@@ -3,9 +3,10 @@ import functools
 import json
 import sys
 import zipfile
+from importlib.metadata import version as package_version
 from typing import Any, Annotated, Literal
 
-from mcp.server.fastmcp import FastMCP
+from mcp.server import MCPServer
 from pydantic import BaseModel, ConfigDict, Field
 
 import mcp_fs_policy as fs
@@ -13,7 +14,7 @@ import archives
 import extraction
 import intake
 
-mcp = FastMCP('archive', log_level='WARNING')
+mcp = MCPServer('archive', version=package_version('mcp'), log_level='WARNING')
 VERSION = '0.2.0'
 Identifier = Annotated[str, Field(min_length=1, max_length=128)]
 Name = Annotated[str, Field(min_length=1, max_length=2048)]

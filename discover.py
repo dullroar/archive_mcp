@@ -19,14 +19,14 @@ async def inspect(repo, scratch):
     params = StdioServerParameters(command=str(python), args=[str(repo / 'server.py')], cwd=scratch, env=env)
     async with stdio_client(params) as streams, ClientSession(*streams) as client:
         info = await client.initialize()
-        tools = {t.name: {'input': t.inputSchema, 'output': t.outputSchema, 'description': t.description}
+        tools = {t.name: {'input': t.input_schema, 'output': t.output_schema, 'description': t.description}
                  for t in (await client.list_tools()).tools}
         version = None
         if 'version' in tools:
             result = await client.call_tool('version', {})
             version = result.content[0].text
-        print(repo.name, info.serverInfo.version, version, len(tools), *tools, flush=True)
-        return {'protocol': info.protocolVersion, 'implementation': info.serverInfo.version,
+        print(repo.name, info.server_info.version, version, len(tools), *tools, flush=True)
+        return {'protocol': info.protocol_version, 'implementation': info.server_info.version,
                 'version': version, 'tools': tools}
 
 

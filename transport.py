@@ -57,7 +57,7 @@ async def process_streams(name, python, server, cwd, env):
         async with incoming:
             while line := await proc.stdout.readline():
                 try:
-                    msg = types.JSONRPCMessage.model_validate_json(line)
+                    msg = types.jsonrpc_message_adapter.validate_json(line, by_name=False)
                 except ValueError:
                     return
                 await incoming.send(SessionMessage(msg))
@@ -65,7 +65,7 @@ async def process_streams(name, python, server, cwd, env):
     async def send():
         async with outgoing:
             async for message in outgoing:
-                data = message.message.model_dump_json(by_alias=True, exclude_none=True)
+                data = message.message.model_dump_json(by_alias=True, exclude_unset=True)
                 proc.stdin.write((data + '\n').encode())
                 await proc.stdin.drain()
 

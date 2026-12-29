@@ -110,7 +110,7 @@ async def _tools(session):
             require(tool.name not in tools and len(tools) < 512 and
                     re.fullmatch(r'[A-Za-z0-9_.-]{1,128}', tool.name), 'invalid_discovery')
             tools[tool.name] = tool
-        cursor = page.nextCursor
+        cursor = page.next_cursor
         if cursor is None:
             return tools
         require(cursor not in seen and len(seen) < 32, 'invalid_discovery')
@@ -119,8 +119,8 @@ async def _tools(session):
 
 
 def _diagnostics(name, tools, info, revision, bound):
-    schemas = {key: [tool.inputSchema, tool.outputSchema] for key, tool in tools.items()}
-    fingerprint = identity([info.protocolVersion, info.serverInfo.version, schemas])
+    schemas = {key: [tool.input_schema, tool.output_schema] for key, tool in tools.items()}
+    fingerprint = identity([info.protocol_version, info.server_info.version, schemas])
     approved = ALLOWED[name]
     result = dict(revision, contract_fingerprint=fingerprint, available=sorted(tools),
                   host_enabled=sorted(approved.intersection(tools)),
@@ -207,7 +207,7 @@ def contract(clients, server, tool):
     _, tools, info = clients[server]
     require(tool in tools, 'missing_tool')
     t = tools[tool]
-    return info.serverInfo.version, identity([t.inputSchema, t.outputSchema, info.protocolVersion])
+    return info.server_info.version, identity([t.input_schema, t.output_schema, info.protocol_version])
 
 
 def artifact(roots, root, path, media_type, producer, occurrence, lifetime='job'):
@@ -363,15 +363,15 @@ class Host:
         contract(self.clients, server, tool)
         session, tools, _ = self.clients[server]
         desc = tools[tool]
-        require(set(args) <= set(desc.inputSchema.get('properties', {})), 'unexpected_input')
-        require(Draft202012Validator(desc.inputSchema).is_valid(args), 'schema_mismatch')
+        require(set(args) <= set(desc.input_schema.get('properties', {})), 'unexpected_input')
+        require(Draft202012Validator(desc.input_schema).is_valid(args), 'schema_mismatch')
         result = await asyncio.wait_for(session.call_tool(tool, args), 60)
-        value = result.structuredContent
-        if result.isError or isinstance(value, dict) and (
+        value = result.structured_content
+        if result.is_error or isinstance(value, dict) and (
                 value.get('error') or value.get('status') == 'error' or value.get('ok') is False):
             raise ToolFailure(server, tool, value if isinstance(value, dict) else {})
-        if desc.outputSchema:
-            require(Draft202012Validator(desc.outputSchema).is_valid(value), 'bad_result')
+        if desc.output_schema:
+            require(Draft202012Validator(desc.output_schema).is_valid(value), 'bad_result')
         if value is None:
             require(len(result.content) == 1, 'bad_result')
             value = json.loads(result.content[0].text)

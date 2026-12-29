@@ -18,6 +18,7 @@ async def connect(name, repo, env, cwd, python=sys.executable):
                                   env={**env, 'PYTHONDONTWRITEBYTECODE': '1'}, cwd=str(cwd))
     async with stdio_client(params) as streams, ClientSession(*streams) as client:
         info = await client.initialize()
+        assert info.server_info.version, "Missing implementation version"
         tools = {t.name: t for t in (await client.list_tools()).tools}
         yield client, tools, info
 
@@ -36,8 +37,8 @@ async def main():
             async with connect('archive', Path(__file__).resolve().parent, env, base) as (client, tools, info):
                 async def call(name, **args):
                     result = await client.call_tool(name, args)
-                    assert not result.isError, result.content
-                    return result.structuredContent
+                    assert not result.is_error, result.content
+                    return result.structured_content
                 assert len(tools) == 10
                 assert (await call('list_roots'))['input_roots'] == [str(src)]
                 assert (await call('capabilities'))['input_roots'] == ['fixture']

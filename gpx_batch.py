@@ -10,7 +10,7 @@ async def inspect_batch(host, items, scratch_root, previous=None):
     """Use a private GPX-authorized directory. Never pass submitted names as patterns."""
     require(len(items) <= 10000 and len({i['id'] for i in items}) == len(items), 'selection')
     root = host.roots[scratch_root]
-    prop = host.clients['gpx'][1]['inspect_gpx'].inputSchema['properties']['paths']
+    prop = host.clients['gpx'][1]['inspect_gpx'].input_schema['properties']['paths']
     cap = min(200, prop['maxItems'])
     ledger = {}
     for start in range(0, len(items), cap):
