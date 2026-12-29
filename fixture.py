@@ -228,6 +228,9 @@ async def main(repos, work=None):
             roots = {'job': job, 'intake': src}
             policy = {'candidates': bool(work), 'zones': [(1, 1, 3, 3)], 'renderer': 'synthetic-v1'}
             host = Host(clients, roots, policy, job / 'receipts.json')
+            handoff = await host.preflight('intake', 'job', files=['part.zip'],
+                                           servers=list(commands), batches={'archive': 1, 'vips': 1})
+            require('archive' not in handoff['stage_for'] and 'vips' in handoff['stage_for'], 'root_mismatch')
             if work:
                 await member_dates(host)
                 await batch_fixture(host)

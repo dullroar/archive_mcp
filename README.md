@@ -73,3 +73,9 @@ writers. These checks do not isolate the process from other local programs.
 
 The versioned policy ships as `mcp_fs_policy.py` and `mcp_windows.py` with a shared
 conformance suite. Keep these files identical across the six repositories.
+
+## Local host adapters
+
+See [Archive review and workspace handoff](HANDOFF.md) for MCP-27 through
+MCP-33. These Python adapters run in the trusted local host. They add no
+remote move, retirement, OCR or inference tools to the ZIP server.

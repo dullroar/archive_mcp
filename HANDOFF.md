@@ -1,0 +1,147 @@
+# Archive review and workspace handoff
+
+Use this with the MCP-19 Python host in a private workspace. Supply local
+paths, bindings and approved actions from the host. Keep the workspace
+stable and exclude other writers during an operation. The ZIP service
+still has no move or retirement operation. The examples use synthetic IDs.
+
+## MCP-27 and MCP-28 — Start and check the fleet
+
+Use absolute interpreter and server paths. The host filters the common
+environment even if a caller passes all of os.environ. Python, uv and
+virtual environment selectors do not pass through. Set trusted additions
+only for the server that needs them. The Windows registration name
+`file_metadata` maps to the host name `metadata`.
+
+```python
+from host import Host, fleet
+
+async with fleet(commands, {}, job, per_server={
+    'metadata': {'METADATA_GEONAMES_FILE': str(cities)}
+}) as clients:
+    host = Host(clients, {'originals': source, 'job': job}, policy, job / 'state.json')
+    report = await host.preflight(
+        'originals', 'job', files=['example.jpg'], servers=['metadata', 'vips'],
+        reserve=32 * 1024**2, batches={'metadata': 1, 'vips': 1})
+```
+
+The two logical directories must be existing and disjoint. The host
+checks discovered grants, available space, the supplied reserve, source
+paths, count limits and scratch writes. The metadata count refers to date
+records. The archive count refers to manifest records. Other tool limits
+still apply. Use report['bindings'] for per-call roots. A server listed in
+`stage_for` can only read the job copy. Use `await host.stage(...)` with the
+same arguments to make verified copies when needed. Consult the returned
+`staged` mapping before constructing the steps. A preflight creates no
+persistent outputs and reserves no space. A changed root invalidates
+previous receipts. Host.call surfaces structured ToolFailure codes.
+StartupError includes the server, interpreter and exit code when available.
+The transport discards child stderr and never prints the child environment.
+
+## MCP-29 — Select occurrences
+
+Use `visual.sheets` with verified previews. Pass its pages and an ordered
+list of unique occurrence IDs to
+`await visual_sheets.select_sheets(host, pages, selection, retired=retired, show_ids=True)`.
+Pages contain at most 32 slots. Slot indexes are zero-based. Numeric IDs
+refer to original positions. A retired position becomes a black slot
+without a crop or ID. Store the returned map privately and pass it as
+`previous` for checked reuse. Keep original pages private.
+`await visual_sheets.verified_crop(host, page, tile, 'tile.png')` checks
+the digest, dimensions, format and resulting decode. Use PNG previews for
+unsupported originals. A permission probe cannot reserve the destination.
+
+## MCP-30 — Date and place evidence
+
+Call `await occasion.review(host, records, timezone='-07:00', overrides={}, include_place=True)`.
+Each record needs source_id and path. A root_id is optional. Supply at
+most 100 records. The adapter sends batches of ten. Supply date or ISO time
+overrides by source ID. A date without a time remains a calendar day.
+Capture, container, digitization and document evidence follow overrides
+in that order. Keep filenames and modification evidence separate.
+Calendar labels use modern US rules and include contextual dates. They
+do not establish attendance. Use an installed IANA zone or a fixed offset.
+Configure a bounded GeoNames populated-place TSV on metadata for local
+lookup. With no cache the date result still works. Coordinates stay there.
+
+## MCP-31 — Approved local placement and Takeout exclusions
+
+Use `placement.takeout(baseline_csv, expected_sha256, ledger, placements=moves)`
+to read a TakeoutReview CSV and its append-only JSONL. The CSV columns
+are target_id, path, bytes and sha256. A placement also supplies after.
+Ledger events must identify the same baseline and bytes. Only decisions
+in the chosen scope apply. Application code never imports the review
+script or writes decisions to its ledger.
+
+```python
+import placement
+plan = placement.preview(root, review['baseline'], review['targets'],
+                         {'a': 'reviewed/renamed.jpg'})
+# Present the entire plan and token to the owner. Stop here for approval.
+# After approval, pass the separately recorded token to the local adapter.
+result = placement.apply(root, plan, approved_token, journal,
+                         review['targets'], occurrences)
+undo = placement.reverse_preview(root, plan, result['targets'])
+```
+
+Use existing folders on one volume and a private SQLite journal outside
+the managed tree. No overwrites or move chains. Each step records intent
+before publication, verifies the new file and removes only the old name
+of the verified file. The no-replace rename fallback moves the file in one
+operation. Retry with the same plan, token and journal after interruption.
+Each completed step is durable. A batch is not atomic. Save the returned
+targets and all relinked occurrences. Reverse execution needs new approval.
+
+For incoming inventory, call `placement.reconcile(review, occurrences,
+live=status, complete=scope_verified, bin_keys=bin_keys)` with a fresh review.
+Use the owner's full-scope scan result keyed by target ID. Pass complete only
+after checking all authorized live locations. The adapter does not scan
+drives or read trash. Provide optional verified bin (size, digest) pairs.
+Occurrence rows need id, kind, sha256 and bytes or size. Use verified
+uncompressed bytes, for example list_members hash results with the media
+kind attached by a trusted adapter. Repeated memberships retain separate IDs.
+Only owner-excluded, exact image or video matches with confirmed missing
+status and complete coverage qualify for skipping. Hold unresolved and failed
+rows. Never suppress a sidecar from its related item's status.
+
+## MCP-32 — Local review
+
+Install requirements-review.txt in a private host environment if you need
+the optional ONNX encoder. Supply trusted single-file weights and their
+SHA-256 independently. No models or private images ship with the project.
+`private_review.Encoder(model, settings)` accepts CLIP-style float input
+with NCHW shape 1 × 3 × 224 × 224 and a single vector output. Set width,
+model_sha256, model_revision and preprocessing (`clip-rgb-center-224-v1`).
+Use `encode(root, row)` on a verified PNG preview and pass the result to
+`visual_search.Search.add` with compatible pinned vocabulary settings.
+CPU is the default. A requested unavailable provider fails closed.
+
+`private_review.ocr` needs an absolute trusted Tesseract executable and
+language file, plus their independent SHA-256 pins. Use an upright PNG.
+It returns evidence codes or abstains. It discards recognized text and
+stderr. OCR evidence alone cannot authorize a label. Use `review_queue`
+on predictions and matching source records keyed by occurrence. Each
+source needs name and sha256. Supply filename_hint and precise local_time
+when available. Check conflicts and same-time HEIC/JPEG pairs. Call
+`correct(db, queue, sid, label, revision=..., acknowledge=...)` for a
+human decision. Use None for abstention. Read current choices through
+`corrections(db, queue)`. Keep this SQLite table private.
+
+## MCP-33 — Publish a live catalog
+
+`catalog.publish(root, occurrences, targets, active_ids)` checks references,
+verifies live files and publishes a searchable catalog.html without replacing
+an existing file. Occurrences need id, primary_id, path and sha256. Supply
+all known targets, including retired identities. Keep the returned history
+in the private host. Only active IDs appear on the offline page.
+
+## Synthetic verification
+
+Run `python -m unittest -v`, `python smoke.py` and `python fixture.py ..`
+from this checkout. For the real sheet test run
+`python test_visual_sheets.py --smoke <vips-python> <vips-server.py>`.
+The optional `review_smoke.py <tesseract> <eng.traineddata> <font.ttf>`
+uses the review dependencies plus onnx 1.20.0, playwright 1.60.0 and
+Chromium. Set CHROMIUM_EXECUTABLE to use an installed browser. This
+tests the runtime with a tiny synthetic graph and a generated test page.
+It measures no semantic model accuracy.

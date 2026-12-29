@@ -2,27 +2,33 @@
 import asyncio
 import json
 import os
+import re
+import shutil
 import tempfile
 from contextlib import AsyncExitStack, asynccontextmanager
+from pathlib import Path
 from typing import Literal
 
 from jsonschema import Draft202012Validator
-from mcp import ClientSession, StdioServerParameters
-from mcp.client.stdio import stdio_client
+from mcp import ClientSession
 from pydantic import BaseModel, ConfigDict, Field
 
-from intake import digest, identity, locate, plain, require
+import mcp_fs_policy as fs
+from transport import environment, process_streams, StartupError
+from intake import Rejected, digest, identity, locate, plain, require
 
 ALLOWED = {
     'archive': {'capabilities', 'list_members', 'plan_extraction', 'extract', 'verify_extraction'},
-    'metadata': {'inspect_file', 'read_metadata', 'read_date_manifest'},
-    'vips': {'get_info', 'thumbnail', 'create_contact_sheet', 'compose_overlay', 'image_histogram',
+    'metadata': {'capabilities', 'inspect_file', 'read_metadata', 'read_date_manifest'},
+    'vips': {'crop_image', 'preflight_publish', 'get_info', 'thumbnail', 'create_contact_sheet', 'compose_overlay', 'image_histogram',
              'capabilities', 'verify_decode', 'recover_preview'},
     'gpx': {'inspect_gpx', 'validate_gpx', 'export_points_csv', 'export_waypoints_csv', 'summarize_gpx', 'summarize_timing'},
     'ffmpeg': {'probe', 'convert_audio'},
     'pandoc': {'pandoc_convert', 'list_pandoc_formats'},
 }
-READS = {'capabilities', 'inspect_file', 'read_metadata', 'inspect_gpx', 'validate_gpx',
+for allowed in ALLOWED.values():
+    allowed.add('list_roots')
+READS = {'list_roots', 'read_date_manifest', 'capabilities', 'inspect_file', 'read_metadata', 'inspect_gpx', 'validate_gpx',
          'summarize_gpx', 'probe', 'get_info', 'list_members', 'verify_extraction', 'list_pandoc_formats'}
 
 
@@ -68,20 +74,51 @@ class Manifest(Record):
 
 
 @asynccontextmanager
-async def fleet(commands, env, cwd):
-    """Only trusted local configuration may define launch commands."""
+async def fleet(commands, env, cwd, *, per_server=None, timeout=30):
+    """Launch trusted host commands with isolated environments and bounded discovery."""
+    clients = {}
+    failure = None
     async with AsyncExitStack() as stack:
-        clients = {}
         for name, (python, server) in commands.items():
-            require(name in ALLOWED, 'unknown_server')
-            params = StdioServerParameters(command=str(python), args=[str(server)], cwd=str(cwd),
-                                          env={**env, 'PYTHONDONTWRITEBYTECODE': '1'})
-            streams = await stack.enter_async_context(stdio_client(params))
-            session = await stack.enter_async_context(ClientSession(*streams))
-            info = await session.initialize()
-            tools = {t.name: t for t in (await session.list_tools()).tools}
+            alias = name
+            if name == 'file_metadata':
+                name = 'metadata'
+            require(name in ALLOWED and name not in clients, 'unknown_or_duplicate_server')
+            child_env = environment(name, env, (per_server or {}).get(alias))
+            proc = None
+            try:
+                read, write, proc = await stack.enter_async_context(
+                    process_streams(name, python, server, cwd, child_env))
+                session = await stack.enter_async_context(ClientSession(read, write))
+                async with asyncio.timeout(timeout):
+                    info = await session.initialize()
+                    tools = {t.name: t for t in (await session.list_tools()).tools}
+            except StartupError as exc:
+                failure = exc
+                break
+            except Exception as exc:
+                try:
+                    code = await asyncio.wait_for(proc.wait(), 0.5)
+                except TimeoutError:
+                    code = 'timeout' if isinstance(exc, TimeoutError) else 'still_running'
+                failure = StartupError(name, python, code)
+                break
             clients[name] = session, tools, info
-        yield clients
+        if failure is None:
+            yield clients
+    if failure is not None:
+        raise failure from None
+
+
+class ToolFailure(Rejected):
+    """A structured code is safe for receipts. Raw diagnostics stay out of them."""
+    def __init__(self, server, tool, value):
+        error = value.get('error')
+        code = value.get('code') or (error.get('code') if isinstance(error, dict) else error)
+        if not isinstance(code, str) or not re.fullmatch('[a-z][a-z0-9_]{0,63}', code):
+            code = 'tool_failed'
+        self.server, self.tool, self.code = server, tool, code
+        super().__init__(f'{server}.{tool}.{code}')
 
 
 def contract(clients, server, tool):
@@ -105,19 +142,103 @@ class Host:
 
     def __init__(self, clients, roots, policy, state):
         self.clients = clients
-        self.roots = {k: v.resolve(strict=True) for k, v in roots.items()}
+        self.roots = {}
+        for alias, root in roots.items():
+            root = Path(root)
+            require(root.is_absolute() and '..' not in root.parts, 'invalid_root')
+            fs.locate(root, roots=[root], discover=True)
+            require(root.is_dir() and root.resolve(strict=True) == root, 'invalid_root')
+            self.roots[alias] = root
         self.local_policy = policy
         self.policy = identity(policy)
         # Bind all adapters to discovery, including calls after content routing.
-        self.snapshot = identity({name: {tool: contract(clients, name, tool)
-                                          for tool in sorted(set(tools) & ALLOWED[name])}
-                                  for name, (_, tools, _) in clients.items()})
+        contracts = {name: {tool: contract(clients, name, tool)
+                            for tool in sorted(set(tools) & ALLOWED[name])}
+                     for name, (_, tools, _) in clients.items()}
+        self.snapshot = identity([sorted((k, str(v)) for k, v in self.roots.items()), contracts])
         self.state = state
         self.receipts = {}
         self.cancelled = False
         if state.exists():
             plain(state)
             self.receipts = json.loads(state.read_text(encoding='utf-8'))
+
+    async def preflight(self, source, derivative, *, files, servers, reserve=0, batches=None):
+        """Validate a handoff before building steps. Each server reads source or staged copies."""
+        require(source in self.roots and derivative in self.roots, 'unknown_root')
+        src, dst = self.roots[source], self.roots[derivative]
+        require(not src.is_relative_to(dst) and not dst.is_relative_to(src), 'overlap')
+        require(len(files) <= 10000 and 0 <= reserve and servers, 'selection')
+        for raw in files:
+            require(isinstance(raw, str) and raw and not Path(raw).is_absolute()
+                    and '..' not in Path(raw).parts, 'unsafe_path')
+        fs.check(src, discover=True)
+        fs.check(dst, output=True)
+        require(src.is_dir() and dst.is_dir(), 'missing_root')
+        size = 0
+        seen = set()
+        for name in files:
+            require(name not in seen, 'duplicate_source')
+            seen.add(name)
+            fs.locate(name, roots=[src], discover=True)
+            try:
+                path = locate(src, name)
+            except FileNotFoundError:
+                raise Rejected('missing_source') from None
+            require(path.is_file(), 'missing_source')
+            size += path.stat().st_size
+        limits, staging, bindings = {}, [], {}
+        for server in servers:
+            grant = await self.call(server, 'list_roots')
+            def permitted(path, key):
+                return any(path.is_relative_to(Path(p)) for p in grant[key])
+            require(permitted(dst, 'output_roots'), 'derivative_denied')
+            if not permitted(src, 'input_roots'):
+                require(permitted(dst, 'input_roots'), 'staging_denied')
+                staging.append(server)
+            bindings[server] = dict(input_root=str(dst if server in staging else src), output_root=str(dst))
+            if server in ('metadata', 'archive', 'vips'):
+                caps = await self.call(server, 'capabilities')
+                limits[server] = (caps['limits']['files'] if server == 'vips' else
+                                  caps['date_records'] if server == 'metadata' else caps['inputs'])
+        require(set(batches or {}) <= limits.keys(), 'unknown_limit')
+        for server, count in (batches or {}).items():
+            require(0 < count <= limits[server], 'batch_limit')
+        required = reserve + (size if staging else 0)
+        require(shutil.disk_usage(dst).free >= required, 'disk_full')
+        with tempfile.TemporaryDirectory(dir=dst) as scratch:
+            probe = Path(scratch) / 'probe'
+            with probe.open('xb') as stream:
+                stream.write(b'check')
+                stream.flush()
+                os.fsync(stream.fileno())
+            require(probe.read_bytes() == b'check', 'staging_denied')
+        return dict(source=source, derivative=derivative, stage_for=staging, bindings=bindings,
+                    required_bytes=required, limits=limits, count=len(files))
+
+    async def stage(self, source, derivative, *, files, servers, reserve=0, batches=None):
+        """Copy only when grants require it. Verify and publish without replacing user files."""
+        report = await self.preflight(source, derivative, files=files, servers=servers,
+                                      reserve=reserve, batches=batches)
+        report['staged'] = {}
+        if not report['stage_for']:
+            return report
+        dst = self.roots[derivative]
+        for name in files:
+            src = locate(self.roots[source], name)
+            sha = digest(src)
+            leaf = 'staged-' + identity([source, name, sha]) + src.suffix
+            dest = dst / leaf
+            fs.check(dest, output=True)
+            if not os.path.lexists(dest):
+                with tempfile.TemporaryDirectory(dir=dst) as scratch:
+                    temp = Path(scratch) / 'snapshot'
+                    shutil.copyfile(src, temp)
+                    require(digest(temp) == sha == digest(src), 'changed')
+                    fs.publish(temp, dest)
+            require(not src.samefile(dest) and digest(dest) == sha == digest(src), 'stale_stage')
+            report['staged'][name] = dict(path=leaf, sha256=sha)
+        return report
 
     def save(self):
         with tempfile.NamedTemporaryFile(dir=self.state.parent, delete=False, mode='w') as f:
@@ -163,15 +284,18 @@ class Host:
         require(set(args) <= set(desc.inputSchema.get('properties', {})), 'unexpected_input')
         require(Draft202012Validator(desc.inputSchema).is_valid(args), 'schema_mismatch')
         result = await asyncio.wait_for(session.call_tool(tool, args), 60)
-        require(not result.isError, f'{server}.{tool}_failed')
         value = result.structuredContent
+        if result.isError or isinstance(value, dict) and (
+                value.get('error') or value.get('status') == 'error' or value.get('ok') is False):
+            raise ToolFailure(server, tool, value if isinstance(value, dict) else {})
         if desc.outputSchema:
             require(Draft202012Validator(desc.outputSchema).is_valid(value), 'bad_result')
         if value is None:
             require(len(result.content) == 1, 'bad_result')
             value = json.loads(result.content[0].text)
-        require(isinstance(value, dict) and not value.get('error') and value.get('status') != 'error'
-                and value.get('ok', True), f'{server}.{tool}_error')
+        require(isinstance(value, dict), 'bad_result')
+        if value.get('error') or value.get('status') == 'error' or value.get('ok') is False:
+            raise ToolFailure(server, tool, value)
         return value
 
     async def run(self, manifest, bindings, dry_run=False):
@@ -211,7 +335,7 @@ class Host:
                             break
                         except (OSError, ValueError, TimeoutError) as exc:
                             if attempt == step.retries:
-                                receipt.update(status='failed', error=type(exc).__name__)
+                                receipt.update(status='failed', error=str(exc) if isinstance(exc, ToolFailure) else type(exc).__name__)
             current[step.id] = self.receipts[step.id] = receipt
             self.save()
         return {k: v['status'] for k, v in current.items()}
