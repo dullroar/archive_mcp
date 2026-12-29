@@ -1,5 +1,6 @@
 """Bounded ZIP/ZIP64 inspection. Never extract through archive-supplied paths."""
 import hashlib
+import io
 import json
 import re
 import stat
@@ -21,6 +22,25 @@ ZIP_ERRORS = (zipfile.BadZipFile, EOFError, zlib.error, struct.error, RuntimeErr
 PACKAGES = {'.docx', '.xlsx', '.pptx', '.odt', '.ods', '.odp', '.epub', '.apk', '.jar'}
 
 
+def zip64_trailer_size():
+    """Probe the decoder with an empty ZIP64, independent of untrusted input.
+
+    Older CPython builds report the ordinary end record location and subtract
+    the two fixed ZIP64 structures inside ZipFile. New builds already report
+    the ZIP64 record location. Check the actual behavior, including backports.
+    """
+    records = (struct.pack('<4sQ2H2I4Q', zipfile.stringEndArchive64, 44, 45, 45, 0, 0, 0, 0, 0, 0)
+               + struct.pack('<4sIQI', zipfile.stringEndArchive64Locator, 0, 0, 1))
+    end = zipfile._EndRecData(io.BytesIO(records + zipfile.stringEndArchive + bytes(18)))
+    require(end and end[0] == zipfile.stringEndArchive64, 'unsupported_decoder')
+    size = end[zipfile._ECD_LOCATION]
+    require(size in (0, len(records)), 'unsupported_decoder')
+    return size
+
+
+ZIP64_TRAILER = zip64_trailer_size()
+
+
 def central(stream, budget):
     # Check directory bounds before ZipFile allocates one ZipInfo per entry.
     end = zipfile._EndRecData(stream)
@@ -30,7 +50,8 @@ def central(stream, budget):
     require(size <= MAX_DIRECTORY and total <= budget['entries'], 'directory_limit')
     # ZipFile can infer a different start for concatenated inputs. Do not
     # preflight one directory and let the decoder allocate from another.
-    require(offset + size == end[zipfile._ECD_LOCATION], 'unsupported_layout')
+    trailer = ZIP64_TRAILER if end[0] == zipfile.stringEndArchive64 else 0
+    require(offset + size + trailer == end[zipfile._ECD_LOCATION], 'unsupported_layout')
     stream.seek(offset)
     remaining = size
     for _ in range(total):
@@ -96,7 +117,7 @@ def visit(item, mode='list', callback=None, deep=False, budget=None):
                            compressed=info.compress_size, unix_mode=info.external_attr >> 16,
                            timestamp=list(info.date_time), directory=info.is_dir(), status='ok')
                 if mode != 'routes':
-                    row.update(root=item['root'], path=item['path'])
+                    row.update(root=item.get('root', 'default'), path=item['path'])
                 try:
                     name = safe(info)
                 except Rejected as exc:

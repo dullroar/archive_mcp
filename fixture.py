@@ -201,7 +201,7 @@ async def member_dates(host):
 
 async def main(repos, work=None):
     with tempfile.TemporaryDirectory() as tmp:
-        base = Path(tmp)
+        base = Path(tmp).resolve()
         job, src = base / 'job', base / 'input'
         job.mkdir()
         src.mkdir()
@@ -212,7 +212,10 @@ async def main(repos, work=None):
         commands = {'archive': (sys.executable, HERE / 'server.py')}
         for name in ('metadata', 'gpx', 'ffmpeg', 'vips', 'pandoc'):
             repo = repos / (name + '_mcp')
-            python = repo / ('.venv/Scripts/python.exe' if os.name == 'nt' else '.venv/bin/python')
+            runtime = Path('Scripts/python.exe' if os.name == 'nt' else 'bin/python')
+            python = repo / '.venv-astra' / runtime
+            if not python.is_file():
+                python = repo / '.venv' / runtime
             checkout = repo
             if work and name in ('metadata', 'pandoc', 'ffmpeg', 'vips'):
                 checkout = work / repo.name / 'astra/worktrees/intake'

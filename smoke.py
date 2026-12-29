@@ -24,7 +24,7 @@ async def connect(name, repo, env, cwd, python=sys.executable):
 
 async def main():
     with tempfile.TemporaryDirectory() as tmp:
-        base = Path(tmp)
+        base = Path(tmp).resolve()
         src, dest = base / 'src', base / 'dest'
         src.mkdir()
         dest.mkdir()
@@ -38,7 +38,8 @@ async def main():
                     result = await client.call_tool(name, args)
                     assert not result.isError, result.content
                     return result.structuredContent
-                assert len(tools) == 9
+                assert len(tools) == 10
+                assert (await call('list_roots'))['input_roots'] == [str(src)]
                 assert (await call('capabilities'))['input_roots'] == ['fixture']
                 assert (await call('inspect_archive', item=items[0]))['entries'] == 2
                 assert (await call('inventory', root='fixture'))['rows'][0]['size'] == len(original)
@@ -54,7 +55,7 @@ async def main():
                 if attempt:
                     assert (await call('verify_extraction', items=items, token=token))['verified'] == 2
         assert original == (src / 'a.zip').read_bytes()
-        print('9 archive tools, restart and readback passed')
+        print('10 archive tools, restart and readback passed')
 
 
 if __name__ == '__main__':

@@ -47,6 +47,9 @@ class Zip(Scratch):
         with patch.object(zipfile, 'ZIP64_LIMIT', 8):
             item = self.put('big', package([('ü', b'0123456789')], True))
         self.assertEqual(archives.visit(item, 'hash')['format'], 'zip64')
+        prefixed = b'prefix' + (self.src / 'big').read_bytes()
+        with self.assertRaisesRegex(intake.Rejected, 'unsupported_layout'):
+            archives.visit(self.put('prefixed64', prefixed))
 
     def test_mcp_17_missing_volume_and_encryption(self):
         raw = bytearray(package([('first', b'abc')]))

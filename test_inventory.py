@@ -13,8 +13,8 @@ class Scratch(unittest.TestCase):
     def setUp(self):
         temp = tempfile.TemporaryDirectory()
         self.addCleanup(temp.cleanup)
-        self.src = Path(temp.name) / 'src'
-        self.dest = Path(temp.name) / 'out'
+        self.src = Path(temp.name).resolve() / 'src'
+        self.dest = Path(temp.name).resolve() / 'out'
         self.src.mkdir()
         self.dest.mkdir()
         env = patch.dict(os.environ, ARCHIVE_INPUT_ROOTS=json.dumps({'test': str(self.src)}),
@@ -64,3 +64,27 @@ class Inventory(Scratch):
         self.dest.rmdir()
         with self.assertRaises(FileNotFoundError):
             intake.output()
+
+
+class DynamicRoots(Scratch):
+    def test_dynamic_inventory_and_bound_extraction(self):
+        import mcp_fs_policy as fs
+        import extraction
+        from test_zip import package
+        (self.src / 'item.zip').write_bytes(package([('data', b'contents')]))
+        (self.src / '.hidden').touch()
+        (self.src / '.env').touch()
+        items = [dict(id='one', path='item.zip')]
+        with patch.dict(os.environ):
+            for key in ('ARCHIVE_OUTPUT_ROOT', 'ARCHIVE_INPUT_ROOTS'):
+                del os.environ[key]
+            with fs.scope(input_root=str(self.src), output_root=str(self.dest)):
+                self.assertEqual([r['path'] for r in intake.walk('default', '')['rows']], ['item.zip'])
+                plan = extraction.build(items)
+                self.assertEqual(extraction.apply(items, plan['token'])['verified'], 1)
+            with fs.scope(input_root=str(self.src), output_root=str(self.src), include_hidden=True):
+                self.assertEqual(len(intake.walk('default', '')['rows']), 2)
+                with self.assertRaisesRegex(intake.Rejected, 'plan_changed'):
+                    extraction.apply(items, plan['token'])
+            rows = intake.walk('default', str(self.src))['rows']
+            self.assertEqual(intake.source(rows[0]), self.src / 'item.zip')
