@@ -97,3 +97,73 @@ class Placement(Scratch):
         self.assertEqual(page.count('href="renamed.txt"'), 2)
         with self.assertRaises(FileExistsError):
             catalog.publish(self.src, rows, targets, {'a'})
+
+
+class Survivor(Scratch):
+    def setUp(self):
+        super().setUp()
+        self.doc = self.src / 'kept.txt'
+        self.doc.write_bytes(b'original')
+        self.sha = digest(self.doc)
+        self.csv = self.dest / 'baseline.csv'
+        self.csv.write_text('target_id,path,bytes,sha256,kind\n'
+                            f'd,kept.txt,8,{self.sha},document\np,old.jpg,8,{self.sha},image\n')
+        self.ledger = self.dest / 'ledger.jsonl'
+        self.event = dict(target_id='p', survivor_id='d', baseline=digest(self.csv), bytes=8,
+                          sha256=self.sha, scope='import', collection='one', kind='image',
+                          decision='exclude_image')
+        self.ledger.write_text(json.dumps(self.event) + '\n')
+        self.rows = [dict(id=i, bytes=8, sha256=self.sha, kind='image', collection='one')
+                     for i in ('first', 'second')]
+        self.args = dict(root=self.src, live={'p': 'found_elsewhere', 'd': 'verified'}, complete=True)
+
+    def review(self, scope='import'):
+        return move.takeout(self.csv, digest(self.csv), self.ledger, scope=scope)
+
+    def test_scoped_replay_and_reversal(self):
+        first = self.rows[0]
+        self.rows.extend([dict(first, id='movie', kind='video'), dict(first, id='sidecar', kind='json'),
+                          dict(first, id='other', collection='two'), dict(first, id='edit', sha256=identity(1)),
+                          dict(first, id='different', bytes=9), dict(first, id='doc', kind='document')])
+        review = self.review()
+        before = identity(review)
+        result = move.reconcile(review, self.rows, **self.args)
+        self.assertEqual(result, move.reconcile(self.review(), self.rows, **self.args))
+        self.assertEqual([r['action'] for r in result['rows']], ['skipped'] * 2 + ['retained'] * 6)
+        self.assertEqual([r['id'] for r in result['rows']], [r['id'] for r in self.rows])
+        self.assertEqual(result['rows'][0]['survivor_id'], 'd')
+        self.assertEqual(identity(review), before)
+        self.assertEqual(review['targets']['p']['path'], 'old.jpg')
+        self.assertEqual(digest(self.doc), self.sha)
+        self.assertEqual(move.reconcile(self.review('elsewhere'), self.rows, **self.args)['totals']['retained'], 8)
+        with self.ledger.open('a') as f:
+            f.write(json.dumps(dict(self.event, decision='restore_image')) + '\n')
+        self.assertEqual(move.reconcile(self.review(), self.rows, **self.args)['totals']['retained'], 8)
+
+    def test_holds(self):
+        review = self.review()
+        for changes in (dict(complete=False), dict(root=None), dict(live={'p': 'found_elsewhere'}),
+                        dict(live={'p': 'missing', 'd': 'verified'})):
+            result = move.reconcile(review, self.rows, **{**self.args, **changes})
+            self.assertEqual(result['totals']['unresolved'], 2)
+        unknown = [dict(self.rows[0], collection=None)]
+        self.assertEqual(move.reconcile(review, unknown, **self.args)['totals']['unresolved'], 1)
+        (self.src / 'old.jpg').write_bytes(b'original')
+        self.assertEqual(move.reconcile(review, self.rows, **self.args)['totals']['unresolved'], 2)
+        (self.src / 'old.jpg').unlink()
+        self.doc.write_bytes(b'changed!')
+        self.assertEqual(move.reconcile(review, self.rows, **self.args)['totals']['unresolved'], 2)
+        self.doc.unlink()
+        self.assertEqual(move.reconcile(review, self.rows, **self.args)['totals']['unresolved'], 2)
+
+    def test_no_implicit_permission(self):
+        for changes in (dict(survivor_id='p'), dict(kind='video'), dict(collection='')):
+            self.ledger.write_text(json.dumps(dict(self.event, **changes)))
+            with self.assertRaisesRegex(Rejected, 'invalid_exception'):
+                self.review()
+        self.ledger.write_text(json.dumps(dict(self.event, decision='exclude')))
+        result = move.reconcile(self.review(), self.rows, complete=True, live={'p': 'missing'})
+        self.assertEqual(result['totals']['retained'], 2)
+        self.csv.write_text(self.csv.read_text().replace('document', 'image'))
+        with self.assertRaisesRegex(Rejected, 'duplicate_baseline'):
+            self.review()

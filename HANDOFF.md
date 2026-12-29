@@ -145,3 +145,25 @@ uses the review dependencies plus onnx 1.20.0, playwright 1.60.0 and
 Chromium. Set CHROMIUM_EXECUTABLE to use an installed browser. This
 tests the runtime with a tiny synthetic graph and a generated test page.
 It measures no semantic model accuracy.
+
+## MCP-36 — Keep a document with the same bytes as a removed photo
+
+For this exception, include both target IDs in the pinned baseline CSV.
+Add a kind column with image for the removed photo and document for the
+survivor. Keep their separate paths and source history. Other duplicate
+byte groups remain invalid. An ordinary exclude cannot skip a paired item.
+
+Record an owner decision in the external JSONL. Include the usual baseline,
+scope, target_id (photo), bytes and sha256. Add decision "exclude_image",
+kind "image", survivor_id (document) and a nonempty collection ID.
+Use "restore_image" with the same fields to reverse that collection's
+decision. A restore for the photo clears all its exceptions in that scope.
+
+Load the review with the authorized import scope. Supply each occurrence's
+trusted source collection ID as collection, independent of album membership.
+Pass root as the absolute managed directory to reconcile. Require a complete
+scan with found_elsewhere for the photo and verified for the document.
+The adapter checks the old name is absent and hashes the document once per
+pair per call. Hold unresolved rows if evidence is missing. Only exact images
+in the approved collection can skip. The report includes survivor_id for
+traceability. It never changes the catalog, source history, files or ledger.
