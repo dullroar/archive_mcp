@@ -2,6 +2,8 @@
 
 Local prototype for MCP-04 through MCP-07 and MCP-16 through MCP-20. Python 3.12–3.14, stdio. Run in a private, access-controlled workspace. Never point this prototype at backups. It has no delete, overwrite, retirement, shell or network tool.
 
+See [verification stages and fixture commands](ROADMAP.md) for scope and deferred work.
+
 ## Candidate setup
 
 Create a fresh environment in a development checkout. Use the platform Python in the environment after creation.

@@ -14,4 +14,6 @@ Windows ExifTool 13.64, Pandoc 3.9.0.2, vips 8.18.7, FFmpeg and ffprobe 9.1, bsd
 
 Run `python discover.py <trusted-repos-directory> <new-catalog.json>` then `python check_routes.py <new-catalog.json>`. These launch fresh processes with empty roots. They cannot attest to the schema cached by an existing client. ROUTING.md replaces only the local MCP section in the Windows home and Codex AGENTS files and Claude guidance. Keep unrelated sections.
 
+WSL vips can list tools but the base environment lacks pyvips. Windows ffmpeg has SDK 1.27.2 and Pydantic 2.13.4, below the repository minimums of 1.30 and 2.14.4. Test a matching environment before rollout even though the existing interpreter passed the focused Windows smoke.
+
 WSL Claude and Codex use missing .mcp-typed paths for metadata, vips and ffmpeg. On approval, prepare dependencies first and point both command and script at the ordinary repos, retaining existing root restrictions. Leave GPX and Pandoc as configured. Restart the corresponding servers and repeat discovery. Roll back both path changes together if discovery fails.
