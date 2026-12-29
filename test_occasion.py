@@ -122,3 +122,26 @@ class Occasions(IsolatedAsyncioTestCase):
             response['results'] = [{**result, field: wrong}]
             with self.assertRaises(ValueError):
                 await landmarks(host, refs, candidates)
+
+    async def test_date_diagnostics_preserve_valid_evidence(self):
+        from unittest.mock import AsyncMock
+
+        host = AsyncMock()
+        for raw in (961, '004'):
+            row = dict(source_id='photo', status='incomplete',
+                       reason_codes=['invalid_date', 'native_warning'],
+                       unavailable_fields={'IFD0:Model': 'incomplete_read'}, observations=[
+                           dict(capture('2026:01:02 12:00:00'), status='accepted'),
+                           dict(role='fraction', source='ExifIFD:SubSecTimeOriginal', raw=raw,
+                                digits=str(raw), precision=3, status='accepted'),
+                           dict(capture('private', 'XMP-exif:DateTimeOriginal'),
+                                status='unavailable', code='invalid_date')])
+            host.call.return_value = dict(results=[row])
+            result, = (await review(host, [dict(source_id='photo', path='example.jpg')]))['results']
+            self.assertEqual(result['selected']['local_date'], '2026-01-02')
+            self.assertEqual(result['date_evidence'][1]['digits'], str(raw))
+            self.assertEqual(result['date_evidence'][1]['precision'], 3)
+            self.assertEqual(result['reason_codes'], row['reason_codes'])
+            self.assertEqual(result['unavailable_fields'], row['unavailable_fields'])
+            self.assertEqual(result['unavailable_observations'][0]['code'], 'invalid_date')
+            self.assertNotIn('private', str(result))

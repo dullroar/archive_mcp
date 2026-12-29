@@ -39,7 +39,8 @@ class Handoff(IsolatedAsyncioTestCase):
                 self.fail()
         self.assertEqual(caught.exception.exit_code, 19)
         self.assertIn('metadata', str(caught.exception))
-        self.assertIn(sys.executable, str(caught.exception))
+        self.assertEqual(caught.exception.interpreter, sys.executable)
+        self.assertNotIn(sys.executable, str(caught.exception))
         self.assertNotIn('private', str(caught.exception))
 
     async def test_handoff(self):
@@ -88,3 +89,47 @@ class Handoff(IsolatedAsyncioTestCase):
         with self.assertRaises(ToolFailure) as caught:
             await host.call('vips', 'crop_image')
         self.assertEqual(str(caught.exception), 'vips.crop_image.invalid_input')
+
+    async def test_launch_report(self):
+        from host import _revision
+
+        entry = Path(__file__).with_name('server.py').resolve()
+        args = {'archive': (sys.executable, entry)}
+        revision = _revision(entry, self.base)
+        async with fleet(args, {}, self.base, client_tools={'archive': ['capabilities']}) as clients:
+            host = Host(clients, {}, {}, self.base / 'state')
+            report = host.diagnostics['archive']
+            self.assertEqual(report['revision'], revision['revision'])
+            self.assertRegex(report['entry_sha256'], '^[0-9a-f]{64}$')
+            self.assertRegex(report['contract_fingerprint'], '^[0-9a-f]{64}$')
+            self.assertIn('list_roots', report['client_missing'])
+            self.assertEqual(report['client_discovery'], 'mismatch')
+            self.assertNotIn('list_roots', report['server_missing'])
+            self.assertNotIn(str(entry.parent), json.dumps(report))
+            self.assertNotIn(str(self.base), json.dumps(report))
+        with self.assertRaisesRegex(Rejected, 'server_revision_mismatch'):
+            async with fleet(args, {}, self.base, pins={'archive': '0' * 40}):
+                self.fail()
+
+    async def test_discovery_pages_and_private_diagnostics(self):
+        from host import _diagnostics, _tools
+
+        desc = NS(name='preflight_publish', inputSchema={'private': str(self.base)}, outputSchema=None)
+        other = NS(name='get_info', inputSchema={}, outputSchema=None)
+        info = NS(protocolVersion='protocol', serverInfo=NS(version='private'))
+        pages = [NS(tools=[other], nextCursor='next'), NS(tools=[desc], nextCursor=None)]
+        tools = await _tools(NS(list_tools=AsyncMock(side_effect=pages)))
+        report = _diagnostics('vips', tools, info, {}, ['get_info'])
+        self.assertEqual(report['client_missing'], ['preflight_publish'])
+        self.assertIn('list_roots', report['server_missing'])
+        self.assertNotIn('private', str(report))
+        self.assertNotIn(str(self.base), str(report))
+        fresh = _diagnostics('vips', dict(reversed(tools.items())), info, {}, list(tools))
+        self.assertEqual(fresh['client_discovery'], 'current')
+        self.assertEqual(fresh['contract_fingerprint'], report['contract_fingerprint'])
+        desc.inputSchema = {}
+        changed = _diagnostics('vips', tools, info, {}, None)
+        self.assertEqual(changed['client_discovery'], 'unknown')
+        self.assertNotEqual(changed['contract_fingerprint'], report['contract_fingerprint'])
+        with self.assertRaisesRegex(Rejected, 'invalid_discovery'):
+            await _tools(NS(list_tools=AsyncMock(return_value=pages[0])))
