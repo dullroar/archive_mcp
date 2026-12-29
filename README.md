@@ -1,0 +1,46 @@
+# archive_mcp
+
+Local prototype for MCP-04 through MCP-07 and MCP-16 through MCP-20. Python 3.12–3.14, stdio. Run in a private, access-controlled workspace. Never point this prototype at backups. It has no delete, overwrite, retirement, shell or network tool.
+
+## Candidate setup
+
+Create a fresh environment in a development checkout. Use the platform Python in the environment after creation.
+
+```powershell
+py -3.14 -m venv .venv
+.venv\Scripts\python -m pip install -r requirements.txt
+.venv\Scripts\python -m unittest -v
+.venv\Scripts\python smoke.py
+```
+
+For WSL use python3 and .venv/bin/python. Smoke tests use synthetic temporary roots, including a second stdio process for restart. No registration is needed. See [discovery](DISCOVERY.md) for the existing fleet.
+
+After separate approval and deployment, add one stdio server named archive. For Windows Claude the proposed entry is below. In Codex use the same command and args in mcp_servers.archive and the environment values in mcp_servers.archive.env. Substitute real absolute paths locally. Use an existing private NTFS output directory on a volume with hard links. Keep it disjoint from every read root. Never grant access to the user profile by default.
+
+```json
+{
+  "archive": {
+    "command": "C:/checkout/archive_mcp/.venv/Scripts/python.exe",
+    "args": ["C:/checkout/archive_mcp/server.py"],
+    "env": {
+      "ARCHIVE_INPUT_ROOTS": "{\"intake\":\"C:/scratch/input\"}",
+      "ARCHIVE_OUTPUT_ROOT": "C:/scratch/output"
+    }
+  }
+}
+```
+
+Restart the server process and refresh tool discovery. Expect capabilities version 0.1.0 and nine tools. To roll back, remove only that new registration and restart. Leave sources and derivatives in place.
+
+## Intake
+
+1. Call capabilities. Use inventory for a stable directory. Pass next as after. Start again if the tree changes. Input names are literal forward-slash relative paths. Supply objects like `{"id":"part-1","root":"intake","path":"example.zip"}`. Keep IDs unique and opaque. Page inspect_manifest with the same ordered items and the next offset. Retain the manifest digest and pass previous revisions by ID for a new scan. Changed content needs a fresh review.
+2. inspect_archive identifies the container. list_members takes independent parts. Use mode list for ordinal records, hash for verified bytes, albums for candidate JSON links, or routes for nested GPX and KML. Names are untrusted data. Keep full results local. Check errors and per-row status before using results. compare_archives also accepts loose inputs. A repeated byte count does not imply reclaimable space.
+3. For plan_extraction use items and optionally selected occurrence IDs. Set routes for nested route exports. Review every page, rejected entry, path mapping and total uncompressed bytes. The estimate excludes filesystem overhead, ledger and private scratch. Rejected entries block application until you explicitly select a safe subset. Send the identical selection and approved token to extract. The server rehashes sources and recomputes the plan. It creates at most limit new member files per call. Repeat until verified. Run verify_extraction with the same selection. Keep ledger.jsonl with the output. Do not retire a source on this evidence alone.
+
+## Limits
+
+- Single-volume stored and deflated ZIP and ZIP64. The reader uses CPython's private end-record parser. No encrypted, split-volume or self-extracting support. Other formats, archive writing and metadata edits are unavailable. Package members stay opaque. Nested route containers need a .zip name. No full archive payloads are returned.
+- Metadata in the ledger includes DOS timestamp fields and Unix modes. No executable permissions or original timestamps are applied. Project trees with overlong paths use a compact group with hashed filenames. The ledger preserves original hierarchy. Case and normalization collisions keep separate identities.
+- Use stable trusted root directories with no concurrent writers. Path checks reject links and junctions but do not provide an OS sandbox against hostile directory swaps. A process kill can leave an unlinked-from-the-ledger staging file. Review scratch locally. No automatic cleanup of unknown files.
+- Synchronous calls rescan inputs on each page or resume. Root walks allow 10,000 entries, depths through 64. No background tasks. Large selections may reach the result cap or client deadline. The server does not guarantee delivery of arbitrarily large duplicate groups. No backup-scale or live collection trials.

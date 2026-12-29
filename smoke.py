@@ -1,0 +1,61 @@
+"""MCP-16, MCP-17, MCP-20. Real client, process restart, private synthetic roots."""
+import asyncio
+import json
+import sys
+import tempfile
+from contextlib import asynccontextmanager
+from pathlib import Path
+
+from mcp import ClientSession, StdioServerParameters
+from mcp.client.stdio import stdio_client
+
+from test_zip import package
+
+
+@asynccontextmanager
+async def connect(name, repo, env, cwd, python=sys.executable):
+    params = StdioServerParameters(command=str(python), args=[str(repo / 'server.py')],
+                                  env={**env, 'PYTHONDONTWRITEBYTECODE': '1'}, cwd=str(cwd))
+    async with stdio_client(params) as streams, ClientSession(*streams) as client:
+        info = await client.initialize()
+        tools = {t.name: t for t in (await client.list_tools()).tools}
+        yield client, tools, info
+
+
+async def main():
+    with tempfile.TemporaryDirectory() as tmp:
+        base = Path(tmp)
+        src, dest = base / 'src', base / 'dest'
+        src.mkdir()
+        dest.mkdir()
+        env = {'ARCHIVE_INPUT_ROOTS': json.dumps({'fixture': str(src)}), 'ARCHIVE_OUTPUT_ROOT': str(dest)}
+        original = package([('a', b'x'), ('a', b'y')])
+        (src / 'a.zip').write_bytes(original)
+        items = [{'id': 'first', 'root': 'fixture', 'path': 'a.zip'}]
+        for attempt in range(2):
+            async with connect('archive', Path(__file__).resolve().parent, env, base) as (client, tools, info):
+                async def call(name, **args):
+                    result = await client.call_tool(name, args)
+                    assert not result.isError, result.content
+                    return result.structuredContent
+                assert len(tools) == 9
+                assert (await call('capabilities'))['input_roots'] == ['fixture']
+                assert (await call('inspect_archive', item=items[0]))['entries'] == 2
+                assert (await call('inventory', root='fixture'))['rows'][0]['size'] == len(original)
+                assert (await call('inspect_manifest', items=items))['rows'][0]['status'] == 'ok'
+                assert (await call('list_members', items=items, limit=1))['next'] == 1
+                assert (await call('compare_archives', items=items, loose=[]))['total'] == 0
+                if attempt == 0:
+                    plan = await call('plan_extraction', items=items)
+                    token = plan['token']
+                    assert (await call('extract', items=items, token='0' * 64))['error'] == 'plan_changed'
+                done = await call('extract', items=items, token=token, limit=1)
+                assert done['remaining'] == 1 - attempt, done
+                if attempt:
+                    assert (await call('verify_extraction', items=items, token=token))['verified'] == 2
+        assert original == (src / 'a.zip').read_bytes()
+        print('9 archive tools, restart and readback passed')
+
+
+if __name__ == '__main__':
+    asyncio.run(asyncio.wait_for(main(), 60))
