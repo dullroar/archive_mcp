@@ -143,13 +143,19 @@ def takeout(baseline_csv, expected, ledger, *, placements=(), scope='Google Phot
     for path in (baseline_csv, ledger):
         fs.locate(path)
     require(digest(baseline_csv) == expected, 'baseline_changed')
-    targets, by_key, decisions = {}, {}, {}
+    targets, groups, decisions, exceptions = {}, {}, {}, {}
     with baseline_csv.open(encoding='utf-8-sig', newline='') as stream:
         for row in csv.DictReader(stream):
             sid, k = row['target_id'], key(row)
-            require(sid and sid not in targets and k not in by_key, 'duplicate_baseline')
+            require(sid and sid not in targets, 'duplicate_baseline')
             targets[sid] = dict(path=row['path'], bytes=k[0], sha256=k[1])
-            by_key[k] = sid
+            groups.setdefault(k, []).append((sid, row.get('kind')))
+    pairs = {}
+    for group in groups.values():
+        if len(group) > 1:
+            by_kind = {kind: sid for sid, kind in group}
+            require(len(group) == 2 and set(by_kind) == {'image', 'document'}, 'duplicate_baseline')
+            pairs[by_kind['image']] = by_kind['document']
     require(digest(baseline_csv) == expected, 'baseline_changed')
     for move in placements:
         target = targets[move['target_id']]
@@ -160,21 +166,62 @@ def takeout(baseline_csv, expected, ledger, *, placements=(), scope='Google Phot
         for line in stream:
             event = json.loads(line)
             sid = event['target_id']
-            require(event['baseline'] == expected and key(event) == key(targets[sid])
-                    and event['decision'] in ('restore', 'exclude'), 'invalid_ledger')
-            if event['scope'] == scope:
-                decisions[sid] = event['decision']
+            require(sid in targets and event['baseline'] == expected and key(event) == key(targets[sid]),
+                    'invalid_ledger')
+            action = event['decision']
+            if action in ('exclude_image', 'restore_image'):
+                collection = event.get('collection')
+                require(sid in pairs and event.get('survivor_id') == pairs[sid]
+                        and event.get('kind') == 'image' and isinstance(collection, str)
+                        and collection.strip() and isinstance(event.get('scope'), str)
+                        and event['scope'].strip(), 'invalid_exception')
+                if event['scope'] == scope:
+                    exceptions.setdefault(sid, {})[collection] = action
+            else:
+                require(action in ('restore', 'exclude'), 'invalid_ledger')
+                if event['scope'] == scope:
+                    decisions[sid] = action
+                    if action == 'restore':
+                        exceptions.pop(sid, None)
     require(snapshot == digest(ledger), 'ledger_changed')
-    return dict(baseline=expected, ledger=snapshot, targets=targets, decisions=decisions)
+    return dict(baseline=expected, ledger=snapshot, targets=targets, decisions=decisions,
+                pairs=pairs, exceptions=exceptions, scope=scope)
 
 
-def reconcile(review, occurrences, *, live, complete=False, bin_keys=()):
+def _survivor_verified(root, targets, photo, survivor):
+    """Check both names now. Never repoint the retired target at the existing path."""
+    if root is None:
+        return False
+    try:
+        old, kept = targets[photo], targets[survivor]
+        require(key(old) == key(kept), 'changed')
+        for row in (old, kept):
+            fs.locate(row['path'], roots=[root], discover=True)
+        matches(locate(root, kept['path']), kept)
+        try:
+            locate(root, old['path'])
+        except FileNotFoundError:
+            return True
+    except (ValueError, OSError):
+        pass
+    return False
+
+
+def reconcile(review, occurrences, *, live, complete=False, bin_keys=(), root=None):
     """Join verified inventory evidence to host occurrence IDs, preserving every membership.
 
     live maps target IDs to outcomes from the owner's full-scope scan. An incomplete
     scan cannot authorize suppression. Bin evidence is corroboration only.
     """
-    by_key = {key(row): sid for sid, row in review['targets'].items()}
+    pairs = review.get('pairs', {})
+    survivors = set(pairs.values())
+    by_key = {}
+    for sid, target in review['targets'].items():
+        if sid not in survivors:
+            k = key(target)
+            require(k not in by_key, 'duplicate_baseline')
+            by_key[k] = sid
+    verified = {}
     rows, seen, evidence = [], set(), []
     counts = dict(skipped=0, retained=0, unresolved=0, failed=0)
     for item in occurrences:
@@ -182,12 +229,28 @@ def reconcile(review, occurrences, *, live, complete=False, bin_keys=()):
         require(occurrence not in seen, 'duplicate_occurrence')
         seen.add(occurrence)
         sid, action, corroborated = None, 'retained', False
-        evidence.append([occurrence, item.get('size', item.get('bytes')), item.get('sha256'), item.get('kind')])
+        evidence.append([occurrence, item.get('size', item.get('bytes')), item.get('sha256'),
+                         item.get('kind'), item.get('collection'), item.get('status')])
         try:
             k = key(item)
             sid = by_key.get(k)
             if item.get('status', 'ok') != 'ok':
                 action = 'failed'
+            elif sid in pairs:
+                survivor = pairs[sid]
+                choices = review['exceptions'].get(sid, {})
+                collection = item.get('collection')
+                if item['kind'] == 'image' and 'exclude_image' in choices.values():
+                    if not isinstance(collection, str) or not collection.strip():
+                        action = 'unresolved'
+                    elif choices.get(collection) == 'exclude_image':
+                        action = 'unresolved'
+                        if (complete is True and live.get(sid) == 'found_elsewhere'
+                                and live.get(survivor) == 'verified'):
+                            if sid not in verified:
+                                verified[sid] = _survivor_verified(root, review['targets'], sid, survivor)
+                            if verified[sid]:
+                                action = 'skipped'
             elif sid and item['kind'] in ('image', 'video') and review['decisions'].get(sid) == 'exclude':
                 corroborated = k in bin_keys
                 status = live.get(sid)
@@ -198,5 +261,9 @@ def reconcile(review, occurrences, *, live, complete=False, bin_keys=()):
         except (ValueError, KeyError, TypeError, AttributeError):
             action = 'failed'
         counts[action] += 1
-        rows.append(dict(id=occurrence, target_id=sid, action=action, bin_match=corroborated))
-    return dict(rows=rows, totals=counts, manifest=identity([review['baseline'], review['ledger'], evidence, rows]))
+        row = dict(id=occurrence, target_id=sid, action=action, bin_match=corroborated)
+        if sid in pairs:
+            row['survivor_id'] = pairs[sid]
+        rows.append(row)
+    return dict(rows=rows, totals=counts, manifest=identity([review['baseline'], review['ledger'], review.get('scope'),
+                                                        evidence, rows]))
