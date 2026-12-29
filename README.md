@@ -79,3 +79,31 @@ conformance suite. Keep these files identical across the six repositories.
 See [Archive review and workspace handoff](HANDOFF.md) for MCP-27 through
 MCP-33. These Python adapters run in the trusted local host. They add no
 remote move, retirement, OCR or inference tools to the ZIP server.
+
+## Development
+
+See the [document index](docs/README.md), [agent contract](AGENTS.md) and
+[plan runner guide](docs/ralph-looper.md). Use Python 3.12 for the archive
+tests. Install `requirements.txt` in `.venv`. Keep the controls environment
+separate. The first context check installs the pinned controls.
+
+```sh
+python3 scripts/build_indexes.py --check
+python3 scripts/check_context.py
+python3 scripts/plan_preflight.py --all
+.venv/bin/python -m unittest -v
+.venv/bin/python smoke.py
+```
+
+The [full gate](AGENTS.md#local-and-hosted-verification) also runs the repository
+tests in `tests/`. The storage workflow tests Linux and Windows. To check the
+standalone server with synthetic inputs in a container, run these commands.
+
+```sh
+docker build -t archive-mcp .
+docker run --rm --network none archive-mcp python smoke.py
+```
+
+## License
+
+[MIT](LICENSE)
