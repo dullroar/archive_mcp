@@ -9,6 +9,7 @@ import wave
 import zlib
 from pathlib import Path
 
+from gpx_batch import inspect_batch
 from host import Host, Manifest, Step, artifact, contract, fleet
 from intake import digest, identity, locate, require
 from routes import compare, excluded, samples
@@ -69,6 +70,10 @@ async def routes(host, step, refs):
     request = dict(items=items, routes=True)
     selection = await host.call('archive', 'list_members', items=items, mode='routes')
     assert len(selection['rows']) == 5 and 'account' not in str(selection)
+    maps = [r for r in selection['rows'] if r['name'].endswith('.kml')]
+    candidates = [r for r in selection['rows'] if r['name'].endswith('.gpx')
+                  and Path(r['name']).stem == Path(maps[0]['name']).stem]
+    assert len(candidates) == 2  # Keep ambiguous map matches for review.
     request['selected'] = [r['id'] for r in selection['rows'] if r['name'].endswith('.gpx')]
     plan = await host.call('archive', 'plan_extraction', **request)
     request['token'] = plan['token']
@@ -92,14 +97,19 @@ async def routes(host, step, refs):
             result = await host.call('gpx', tool, paths=paths, output_path=str(out), **args)
             require(result['published'], 'export_error')
         lines = samples(points, waypoints)
-        if excluded(lines, [(1, 1, 3, 3)]):
+        if excluded(lines, host.local_policy['zones']):
             count += 1
             continue
         if lines:
             allowed.append((lines, source, row))
     assert count == 1 and len(allowed) == 2
     assert compare(allowed[0][0], allowed[1][0])['match'] == 'retained_prefix'
-    result = await host.call('gpx', 'summarize_gpx', paths=[str(r[1]) for r in allowed])
+    paths = [str(r[1]) for r in allowed]
+    options = dict(paths=paths, elevation_unit='ft')
+    timing = host.clients['gpx'][1]['summarize_timing'].inputSchema['properties']
+    assert 'elevation_unit' not in timing
+    await host.call('gpx', 'summarize_timing', **{k: v for k, v in options.items() if k in timing})
+    result = await host.call('gpx', 'summarize_gpx', **options)
     assert all(f['objects'][0]['start_time_utc'].startswith('2001-01-01') for f in result['files'])
     line = next(iter(allowed[0][0].values()))
     tile(job / 'a-terrain.png', line)
@@ -136,7 +146,9 @@ async def mixed(host, step, refs):
         require(probe['media']['container'] == 'flac', 'wrong_output')
         batch = await host.call('ffmpeg', 'probe', input='*.wav')
         assert len(batch['results']) == 1
-        print('MCP-11 batch probe, creation_time exposed:', 'creation_time' in str(batch))
+        if host.local_policy['candidates']:
+            assert 'date_evidence' in batch['results'][0]['media']
+        print('MCP-11 batch probe returned one source')
     elif header.startswith(b'# '):
         out, mime = 'page.html', 'text/html'
         require(not (job / out).exists(), 'collision')
@@ -148,26 +160,74 @@ async def mixed(host, step, refs):
     return [artifact(host.roots, 'job', out, mime, step.id, obj.occurrence)]
 
 
-async def main(repos):
+async def batch_fixture(host):
+    root = host.roots['intake']
+    fixture = b'<gpx version="1.1" creator="test" xmlns="http://www.topografix.com/GPX/1/1"><rte/></gpx>'
+    items = []
+    for i in range(344):
+        name = f'track[{i}].gpx'
+        items.append(dict(root='intake', id=str(i), path=name))
+        (root / name).write_bytes(fixture if i != 203 else b'invalid')
+    for count in (0, 1, 200, 201, 344):
+        ledger = await inspect_batch(host, items[:count], 'job')
+        assert len(ledger) == count
+        assert sum(r['status'] == 'ok' for r in ledger.values()) == count - int(count > 203)
+    (root / items[100]['path']).write_bytes(fixture + b' ')
+    resumed = await inspect_batch(host, items, 'job', previous=ledger)
+    assert resumed['100']['status'] == 'changed'
+    assert resumed['203']['status'] != 'ok'
+    assert len(resumed) == 344
+    print('MCP-20 verified GPX 0/1/200/201/344, malformed and changed source')
+
+
+async def member_dates(host):
+    items = [{'id': 'photos', 'root': 'intake', 'path': 'photos.zip'}]
+    rows = (await host.call('archive', 'list_members', items=items))['rows']
+    selected = [rows[0]['id']]
+    plan = await host.call('archive', 'plan_extraction', items=items, selected=selected)
+    args = dict(items=items, selected=selected, token=plan['token'])
+    await host.call('archive', 'extract', **args)
+    await host.call('archive', 'verify_extraction', **args)
+    path = plan['folder'] + '/' + plan['rows'][0]['destination']
+    member = locate(host.roots['job'], path)
+    assert digest(member) == plan['rows'][0]['sha256']
+    result = await host.call('metadata', 'read_date_manifest',
+                             records=[dict(source_id=selected[0], path=path)])
+    assert result['results'][0]['status'] == 'ok'
+    assert result['results'][0]['source_id'] == selected[0]
+    assert digest(member) == plan['rows'][0]['sha256']
+    print('MCP-14 selected member date handoff passed')
+
+
+async def main(repos, work=None):
     with tempfile.TemporaryDirectory() as tmp:
         base = Path(tmp)
         job, src = base / 'job', base / 'input'
         job.mkdir()
         src.mkdir()
         seed(src, job)
+        (src / 'photos.zip').write_bytes(package([('photo.png', (job / 'image.png').read_bytes()),
+                                                  ('unused.txt', b'private')]))
         env = {'ARCHIVE_INPUT_ROOTS': json.dumps({'intake': str(src)}), 'ARCHIVE_OUTPUT_ROOT': str(job)}
         commands = {'archive': (sys.executable, HERE / 'server.py')}
         for name in ('metadata', 'gpx', 'ffmpeg', 'vips', 'pandoc'):
             repo = repos / (name + '_mcp')
             python = repo / ('.venv/Scripts/python.exe' if os.name == 'nt' else '.venv/bin/python')
-            commands[name] = python, repo / 'server.py'
+            checkout = repo
+            if work and name in ('metadata', 'pandoc', 'ffmpeg', 'vips'):
+                checkout = work / repo.name / 'astra/worktrees/intake'
+                require((checkout / 'server.py').is_file(), 'missing_candidate')
+            commands[name] = python, checkout / 'server.py'
             for direction in ('INPUT', 'OUTPUT'):
                 prefix = 'METADATA' if name == 'metadata' else name.upper() + '_MCP'
                 env[f'{prefix}_{direction}_ROOT' + ('S' if name == 'gpx' else '')] = str(job)
         async with fleet(commands, env, job) as clients:
             roots = {'job': job, 'intake': src}
-            policy = {'zones': [(1, 1, 3, 3)], 'renderer': 'synthetic-v1'}
+            policy = {'candidates': bool(work), 'zones': [(1, 1, 3, 3)], 'renderer': 'synthetic-v1'}
             host = Host(clients, roots, policy, job / 'receipts.json')
+            if work:
+                await member_dates(host)
+                await batch_fixture(host)
             steps, artifacts, bindings = [], {}, {}
             for i, name in enumerate(('image.png', 'sound.wav', 'note.md', 'part.zip')):
                 root = 'job' if i < 3 else 'intake'
@@ -195,7 +255,7 @@ async def main(repos):
 
 if __name__ == '__main__':
     try:
-        asyncio.run(asyncio.wait_for(main(Path(sys.argv[1]).resolve()), 180))
+        asyncio.run(asyncio.wait_for(main(*(Path(arg).resolve() for arg in sys.argv[1:])), 180))
     except ExceptionGroup as group:
         error = group
         while isinstance(error, ExceptionGroup):

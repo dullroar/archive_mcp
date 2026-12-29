@@ -4,7 +4,6 @@ import json
 import os
 import tempfile
 from contextlib import AsyncExitStack, asynccontextmanager
-from pathlib import Path
 from typing import Literal
 
 from jsonschema import Draft202012Validator
@@ -16,9 +15,10 @@ from intake import digest, identity, locate, plain, require
 
 ALLOWED = {
     'archive': {'capabilities', 'list_members', 'plan_extraction', 'extract', 'verify_extraction'},
-    'metadata': {'inspect_file', 'read_metadata'},
-    'vips': {'get_info', 'thumbnail', 'create_contact_sheet'},
-    'gpx': {'inspect_gpx', 'validate_gpx', 'export_points_csv', 'export_waypoints_csv', 'summarize_gpx'},
+    'metadata': {'inspect_file', 'read_metadata', 'read_date_manifest'},
+    'vips': {'get_info', 'thumbnail', 'create_contact_sheet', 'compose_overlay', 'image_histogram',
+             'capabilities', 'verify_decode', 'recover_preview'},
+    'gpx': {'inspect_gpx', 'validate_gpx', 'export_points_csv', 'export_waypoints_csv', 'summarize_gpx', 'summarize_timing'},
     'ffmpeg': {'probe', 'convert_audio'},
     'pandoc': {'pandoc_convert', 'list_pandoc_formats'},
 }
@@ -106,7 +106,12 @@ class Host:
     def __init__(self, clients, roots, policy, state):
         self.clients = clients
         self.roots = {k: v.resolve(strict=True) for k, v in roots.items()}
+        self.local_policy = policy
         self.policy = identity(policy)
+        # Bind all adapters to discovery, including calls after content routing.
+        self.snapshot = identity({name: {tool: contract(clients, name, tool)
+                                          for tool in sorted(set(tools) & ALLOWED[name])}
+                                  for name, (_, tools, _) in clients.items()})
         self.state = state
         self.receipts = {}
         self.cancelled = False
@@ -122,7 +127,7 @@ class Host:
         os.replace(f.name, self.state)
 
     def plan(self, manifest):
-        require(manifest.policy_digest == self.policy, 'policy_changed')
+        require(manifest.policy_digest == self.policy == identity(self.local_policy), 'policy_changed')
         seen = set()
         for step in manifest.steps:
             require(step.id not in seen and set(step.depends) <= seen, 'dependency')
@@ -146,6 +151,8 @@ class Host:
 
     def verify(self):
         for receipt in self.receipts.values():
+            require(receipt.get('policy') == self.policy and receipt.get('fleet') == self.snapshot, 'stale')
+            require(receipt.get('status') in ('verified', 'skipped'), 'incomplete')
             for obj in receipt.get('outputs', []):
                 Artifact.model_validate(obj).verify(self.roots)
 
@@ -183,14 +190,14 @@ class Host:
                 refs.extend(Artifact.model_validate(a) for a in dep.get('outputs', []))
             for ref in refs:
                 ref.verify(self.roots)
-            key = identity([self.policy, step.model_dump(), [r.model_dump() for r in refs], dependencies])
+            key = identity([self.policy, self.snapshot, step.model_dump(), [r.model_dump() for r in refs], dependencies])
             receipt = self.receipts.get(step.id, {})
             if receipt.get('key') == key and receipt.get('status') == 'verified':
                 for obj in receipt['outputs']:
                     Artifact.model_validate(obj).verify(self.roots)
             else:
                 receipt = dict(key=key, status='skipped', outputs=[], version=step.version,
-                               contract=step.schema_digest, policy=self.policy)
+                               contract=step.schema_digest, fleet=self.snapshot, policy=self.policy)
                 if any(dep['status'] != 'verified' for dep in dependencies):
                     receipt['status'] = 'blocked'
                 elif step.server in self.clients:
