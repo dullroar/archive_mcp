@@ -1,0 +1,153 @@
+"""Local ZIP intake over stdio. No retirement or mutations of input archives."""
+import functools
+import json
+import sys
+import zipfile
+from typing import Any, Annotated, Literal
+
+from mcp.server.fastmcp import FastMCP
+from pydantic import BaseModel, ConfigDict, Field
+
+import archives
+import extraction
+import intake
+
+mcp = FastMCP('archive', log_level='WARNING')
+VERSION = '0.1.0'
+Identifier = Annotated[str, Field(min_length=1, max_length=128)]
+Name = Annotated[str, Field(min_length=1, max_length=2048)]
+Token = Annotated[str, Field(pattern='^[a-f0-9]{64}$')]
+Offset = Annotated[int, Field(ge=0, le=archives.MAX_ENTRIES)]
+Count = Annotated[int, Field(ge=1, le=intake.PAGE)]
+
+
+class Input(BaseModel):
+    model_config = ConfigDict(extra='forbid', strict=True)
+    id: Identifier
+    root: Identifier
+    path: Name
+
+
+Sources = Annotated[list[Input], Field(min_length=1, max_length=extraction.MAX_PARTS)]
+Selection = Annotated[list[Token], Field(min_length=1, max_length=10000)]
+
+
+def records(items):
+    return [i.model_dump() for i in items]
+
+
+def guarded(fn):
+    @functools.wraps(fn)
+    def invoke(*args, **kwargs):
+        try:
+            result = fn(*args, **kwargs)
+            intake.require(len(json.dumps(result)) <= 512 * 1024, 'response_limit')
+            return result
+        except archives.ZIP_ERRORS:
+            return {'error': 'invalid_archive'}
+        except (ValueError, OSError) as exc:
+            return {'error': intake.error(exc)}
+    return mcp.tool(structured_output=True)(invoke)
+
+
+def page(rows, start, limit):
+    intake.require(start <= len(rows), 'offset')
+    end = min(len(rows), start + limit)
+    while end > start + 1 and len(json.dumps(rows[start:end])) > 460000:
+        end = start + (end - start) // 2
+    return {'rows': rows[start:end], 'total': len(rows), 'next': end if end < len(rows) else None}
+
+
+@guarded
+def capabilities() -> dict[str, Any]:
+    """Show effective aliases, path forms, backend and restrictions."""
+    return {'version': VERSION, 'backend': 'stdlib zipfile ' + sys.version.split()[0],
+            'input_roots': sorted(intake.roots()), 'output_roots': ['derivatives'] if intake.output() else [],
+            'paths': 'exact relative with /, no globs', 'page': intake.PAGE,
+            'inputs': intake.MAX_INPUTS, 'parts': extraction.MAX_PARTS,
+            'inventory_depth': intake.MAX_DEPTH, 'max_entries': archives.MAX_ENTRIES,
+            'expanded_bytes': archives.MAX_EXPANDED, 'nested_bytes': archives.MAX_NESTED,
+            'nesting': archives.MAX_NESTING, 'formats': ['ZIP', 'ZIP64'],
+            'methods': ['store', 'deflate'], 'volumes': 'independent parts only',
+            'read_fields': ['name', 'index', 'timestamp', 'unix_mode', 'size', 'crc32', 'compressed'],
+            'unsupported': ['true split volumes', 'encryption', 'create', 'edit', 'retire', 'other formats']}
+
+
+@guarded
+def inventory(root: Identifier, directory: str = '', after: str = '', limit: Count = 100) -> dict[str, Any]:
+    """Resume a lexical walk with the returned after cursor on a stable tree."""
+    return intake.walk(root, directory, after, limit)
+
+
+@guarded
+def inspect_manifest(items: Annotated[list[Input], Field(max_length=intake.MAX_INPUTS)],
+                     start: Offset = 0, hashes: bool = False,
+                     previous: dict[Identifier, Token] | None = None) -> dict[str, Any]:
+    """Page exact source IDs with per-item status. Pass prior revisions to flag changes."""
+    return intake.manifest(records(items), start, previous, hashes)
+
+
+@guarded
+def inspect_archive(item: Input) -> dict[str, Any]:
+    """Identify an independent ZIP by content and digest. Report counts only."""
+    result = archives.visit(item.model_dump())
+    rows = result.pop('rows')
+    return {**result, 'entries': len(rows), 'expanded': sum(r['size'] for r in rows),
+            'rejected': sum(r['status'] != 'ok' for r in rows)}
+
+
+@guarded
+def list_members(items: Sources, mode: Literal['list', 'hash', 'albums', 'routes'] = 'list',
+                 start: Offset = 0, limit: Count = 50) -> dict[str, Any]:
+    """Page independent ZIP parts. Use routes for nested GPX/KML only or albums for JSON evidence."""
+    budget = {'entries': archives.MAX_ENTRIES, 'bytes': archives.MAX_EXPANDED}
+    rows, errors = [], []
+    intake.require(len({i.id for i in items}) == len(items), 'duplicate_id')
+    for item in items:
+        try:
+            rows.extend(archives.visit(item.model_dump(), mode, deep=mode == 'routes', budget=budget)['rows'])
+        except (OSError, ValueError, *archives.ZIP_ERRORS) as exc:
+            if mode == 'routes':
+                raise
+            errors.append({'id': item.id, 'error': intake.error(exc)})
+    if mode == 'albums':
+        archives.associations(rows)
+    return {**page(rows, start, limit), 'errors': errors}
+
+
+@guarded
+def compare_archives(items: Sources, loose: Annotated[list[Input], Field(max_length=200)],
+                     start: Offset = 0, limit: Count = 50) -> dict[str, Any]:
+    """Report nonempty size/SHA-256 groups and every occurrence. No disk savings inferred."""
+    rows = extraction.build(records(items))['rows']
+    for item, record in zip(loose, intake.manifest(records(loose), hashes=True)['rows']):
+        rows.append({**item.model_dump(), **record})
+    return {**page(intake.duplicates(rows), start, limit),
+            'errors': [{'id': row['id'], 'status': row['status']} for row in rows if row['status'] != 'ok']}
+
+
+@guarded
+def plan_extraction(items: Sources, routes: bool = False, selected: Selection | None = None,
+                    start: Offset = 0, limit: Count = 50) -> dict[str, Any]:
+    """Hash streams without writing. Inspect all pages before passing the token to extract."""
+    plan = extraction.build(records(items), routes, selected)
+    rows = plan.pop('rows')
+    return {**plan, **page(rows, start, limit)}
+
+
+@guarded
+def extract(items: Sources, token: Token, routes: bool = False, selected: Selection | None = None,
+            limit: Count = 100) -> dict[str, Any]:
+    """Apply a matching plan. Repeat with identical arguments to resume until verified."""
+    return extraction.apply(records(items), token, routes, selected, limit=limit)
+
+
+@guarded
+def verify_extraction(items: Sources, token: Token, routes: bool = False,
+                      selected: Selection | None = None) -> dict[str, Any]:
+    """Reopen sources and verify every derivative and ledger. Never repair or retire."""
+    return extraction.apply(records(items), token, routes, selected, verify=True)
+
+
+if __name__ == '__main__':
+    mcp.run()

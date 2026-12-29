@@ -1,0 +1,46 @@
+"""MCP-03. Inventory trusted checkout commands over stdio in empty roots."""
+import asyncio
+import json
+import os
+import sys
+import tempfile
+from pathlib import Path
+
+from mcp import ClientSession, StdioServerParameters
+from mcp.client.stdio import stdio_client
+
+
+async def inspect(repo, scratch):
+    python = repo / ('.venv/Scripts/python.exe' if os.name == 'nt' else '.venv/bin/python')
+    env = {'PYTHONDONTWRITEBYTECODE': '1'}
+    for prefix in ['VIPS_MCP', 'FFMPEG_MCP', 'METADATA', 'GPX_MCP']:
+        for direction in ['INPUT', 'OUTPUT']:
+            env[f'{prefix}_{direction}_ROOT' + ('S' if prefix == 'GPX_MCP' else '')] = scratch
+    params = StdioServerParameters(command=str(python), args=[str(repo / 'server.py')], cwd=scratch, env=env)
+    async with stdio_client(params) as streams, ClientSession(*streams) as client:
+        info = await client.initialize()
+        tools = {t.name: {'input': t.inputSchema, 'output': t.outputSchema, 'description': t.description}
+                 for t in (await client.list_tools()).tools}
+        version = None
+        if 'version' in tools:
+            result = await client.call_tool('version', {})
+            version = result.content[0].text
+        print(repo.name, info.serverInfo.version, version, len(tools), *tools, flush=True)
+        return {'protocol': info.protocolVersion, 'implementation': info.serverInfo.version,
+                'version': version, 'tools': tools}
+
+
+async def main(root, output):
+    catalog = {}
+    with tempfile.TemporaryDirectory() as scratch:
+        for name in ['metadata', 'gpx', 'ffmpeg', 'vips', 'pandoc']:
+            try:
+                catalog[name] = await asyncio.wait_for(inspect(root / (name + '_mcp'), scratch), 35)
+            except Exception as exc:
+                print(name, repr(exc), file=sys.stderr)
+    output.write_text(json.dumps(catalog, indent=2), encoding='utf-8')
+    return int(len(catalog) != 5)
+
+
+if __name__ == '__main__':
+    sys.exit(asyncio.run(main(*map(Path, sys.argv[1:]))))
