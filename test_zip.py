@@ -48,6 +48,18 @@ class Zip(Scratch):
             item = self.put('big', package([('ü', b'0123456789')], True))
         self.assertEqual(archives.visit(item, 'hash')['format'], 'zip64')
 
+    def test_mcp_17_missing_volume_and_encryption(self):
+        raw = bytearray(package([('first', b'abc')]))
+        end = raw.index(b'PK\x05\x06')
+        raw[end + 4] = 1
+        with self.assertRaisesRegex(intake.Rejected, 'split_volume'):
+            archives.visit(self.put('part', raw))
+        raw[end + 4] = 0
+        raw[raw.index(b'PK\x01\x02') + 8] |= 1
+        self.assertEqual(archives.visit(self.put('encrypted', raw))['rows'][0]['status'], 'encrypted')
+        with self.assertRaisesRegex(intake.Rejected, 'unsupported_layout'):
+            archives.visit(self.put('prefixed', b'x' + raw))
+
     def test_mcp_18(self):
         nested = package([('route.gpx', b'a'), ('route.gpx', b'b'), ('other', b'private')])
         item = self.put('outer', package([('account.txt', b'private'), ('upload.zip', nested),

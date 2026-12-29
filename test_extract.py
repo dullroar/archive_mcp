@@ -72,7 +72,19 @@ class Extraction(Scratch):
         with patch('pathlib.Path.iterdir', return_value=iter([])), self.assertRaisesRegex(Rejected, 'alias'):
             extraction.checked(self.dest, 'file', False, True)
         if os.name == 'nt':
+            import ctypes
             import subprocess
+            # Exercise the real alias lookup on volumes with 8.3 generation.
+            for n in (1, 2):
+                long_name = self.dest / f'TRACK_ long name {n}.GPX'
+                long_name.write_bytes(b'original')
+                buf = ctypes.create_unicode_buffer(4096)
+                self.assertTrue(ctypes.windll.kernel32.GetShortPathNameW(str(long_name), buf, 4096))
+                alias = type(long_name)(buf.value).name
+                if alias != long_name.name:
+                    with self.assertRaisesRegex(Rejected, 'alias_collision'):
+                        extraction.checked(self.dest, alias, False, True)
+                    self.assertEqual(long_name.read_bytes(), b'original')
             link = self.dest / 'junction'
             subprocess.run(['cmd', '/c', 'mklink', '/J', str(link), str(self.src)], check=True)
         else:

@@ -28,6 +28,9 @@ def central(stream, budget):
     _, disk, start, count, total, size, offset, *_ = end
     require(not disk and not start and count == total, 'split_volume')
     require(size <= MAX_DIRECTORY and total <= budget['entries'], 'directory_limit')
+    # ZipFile can infer a different start for concatenated inputs. Do not
+    # preflight one directory and let the decoder allocate from another.
+    require(offset + size == end[zipfile._ECD_LOCATION], 'unsupported_layout')
     stream.seek(offset)
     remaining = size
     for _ in range(total):
@@ -51,7 +54,8 @@ def safe(info):
     mode = info.external_attr >> 16
     require(stat.S_IFMT(mode) in (0, stat.S_IFDIR if info.is_dir() else stat.S_IFREG)
             and not info.external_attr & 0x400, 'link_or_device')
-    require(not info.flag_bits & 1, 'encrypted')
+    require(not info.flag_bits & (1 | 64), 'encrypted')
+    require(len(name.split('/')) <= 128, 'member_depth_limit')
     require(info.compress_type in (zipfile.ZIP_STORED, zipfile.ZIP_DEFLATED), 'unsupported_method')
     require(not info.is_dir() or not info.file_size, 'invalid_directory')
     return name
