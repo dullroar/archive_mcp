@@ -106,6 +106,8 @@ def visit(item, mode='list', callback=None, deep=False, budget=None):
                     rows.append(row)
                     continue
                 suffix = PurePosixPath(name).suffix.lower()
+                if mode == 'albums' and suffix == '.json' and info.file_size > BLOCK:
+                    row['status'] = 'sidecar_limit'
                 if suffix in PACKAGES:
                     row['package'] = suffix[1:]
                 nested = deep and suffix == '.zip' and not info.is_dir()
@@ -133,7 +135,9 @@ def visit(item, mode='list', callback=None, deep=False, budget=None):
                             try:
                                 obj = json.load(scratch)
                                 if isinstance(obj, dict):
-                                    row['title'] = obj.get('title') if isinstance(obj.get('title'), str) else None
+                                    title = obj.get('title')
+                                    require(not isinstance(title, str) or len(title) <= 1024, 'sidecar_title_limit')
+                                    row['title'] = title if isinstance(title, str) else None
                             except (ValueError, RecursionError):
                                 row['status'] = 'invalid_sidecar'
                     rows.append(row)
@@ -158,6 +162,7 @@ def associations(rows):
             sidecars.append(row)
         else:
             media[member.name.casefold()].append(row)
+    remaining = 100000
     for row in sidecars:
         member = PurePosixPath(row['name'])
         if member.name == 'metadata.json':
@@ -165,6 +170,9 @@ def associations(rows):
             continue
         base = re.sub(r'(?:\.supplemental-metadata)?(?:\(\d+\))?\.json$', '', member.name, flags=re.I)
         names = {base.casefold(), (row.get('title') or '').casefold()}
+        count = sum(len(media[name]) for name in names)
+        remaining -= count
+        require(remaining >= 0 and count <= 4096, 'association_limit')
         matches = [m for name in sorted(names) for m in media[name]]
         row['candidates'] = [m['id'] for m in matches]
         row['review'] = len(matches) != 1 or matches[0]['album'] != row['album']

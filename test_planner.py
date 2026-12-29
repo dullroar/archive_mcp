@@ -28,6 +28,14 @@ class Planning(unittest.TestCase):
         rows[1]['path'] = '1999/Vacation 1972/Trip.jpg'
         self.assertTrue(planner.proposals(rows)[0]['proposed'].endswith('/1972-01-01 Trip.jpg'))
 
+    def test_mcp_10_14_offsets(self):
+        utc = '2021-01-01T00:05:00Z'
+        self.assertEqual(planner.local_day(utc, -420)['local_day'], '2020-12-31')
+        self.assertTrue(planner.local_day(utc, None)['review'])
+        rows = [dict(id=i, raw='2000:01:01', event='2000-01-01', model='test',
+                     role='capture', independent_offset_seconds=3600) for i in range(3)]
+        self.assertTrue(all('recurring_clock_offset' in r['flags'] for r in planner.date_review(rows, {})))
+
     def test_mcp_14(self):
         rows = [dict(id=str(y), raw='2001:09:03', event=f'{y}-09-03', role='capture',
                      model='camera', offset='-05:00') for y in (2000, 2001, 2002)]

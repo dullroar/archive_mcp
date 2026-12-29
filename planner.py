@@ -1,6 +1,6 @@
 """MCP-08 and MCP-13–15. Local review policy. No files, network, or metadata edits."""
 from collections import defaultdict
-from datetime import date
+from datetime import date, datetime, timezone, timedelta
 from pathlib import PurePosixPath
 import re
 
@@ -66,15 +66,32 @@ def proposals(rows, overrides=None):
     return results
 
 
+def local_day(utc, offset_minutes):
+    """Use the explicit historical offset for this item. Never infer a time zone from storage."""
+    if not utc or offset_minutes is None:
+        return {'utc': utc, 'offset_minutes': offset_minutes, 'local_day': None, 'review': True}
+    instant = datetime.fromisoformat(utc.replace('Z', '+00:00'))
+    if instant.utcoffset() != timedelta(0) or not -840 <= offset_minutes <= 840:
+        raise ValueError('invalid_utc_or_offset')
+    day = instant.astimezone(timezone(timedelta(minutes=offset_minutes))).date().isoformat()
+    return {'utc': utc, 'offset_minutes': offset_minutes, 'local_day': day, 'review': False}
+
+
 def date_review(rows, overrides):
     """Compare independent event years with reported camera years. Preserve raw tags."""
+    rows = list(rows)
+    offsets = defaultdict(set)
     years = defaultdict(set)
     for row in rows:
         if row.get('event') and row.get('model') and row['role'] == 'capture':
             years[row['model'], row['raw'][:4]].add(row['event'][:4])
+            if row.get('independent_offset_seconds'):
+                offsets[row['model'], row['independent_offset_seconds']].add(row['id'])
     for row in rows:
         flags = []
         raw = row['raw']
+        if len(offsets[row.get('model'), row.get('independent_offset_seconds')]) >= 3:
+            flags.append('recurring_clock_offset')
         if raw.startswith(('0000', '1970:01:01', '1970-01-01')):
             flags.append('zero_or_epoch')
         if 'scan' in (row.get('model') or '').casefold():

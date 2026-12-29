@@ -1,6 +1,8 @@
 """Local MCP-22/24 thumbnails and immutable source-to-tile evidence."""
-from intake import digest, error, identity, locate, require
+import shutil
 from collections import Counter
+
+from intake import digest, error, identity, locate, require
 
 
 def totals(rows):
@@ -10,7 +12,7 @@ def totals(rows):
 
 
 async def previews(host, records, previous=None, recover=False):
-    """One bounded image per call. Each configured root has a dedicated client.
+    """One bounded image per call. Bind each authorized workspace to a dedicated client.
 
     Bind the vips input and output roots to the same private job workspace.
     Names remain local. Returned rows carry IDs and derivative paths only.
@@ -52,7 +54,6 @@ async def previews(host, records, previous=None, recover=False):
                 if original['status'] != 'successful':
                     row.update(original, id=sid)
                     continue
-                import shutil
                 if previous and previous.get(sid, {}).get('output') == dest:
                     require(digest(locate(root, dest)) == original['sha256'], 'cache_changed')
                 else:
@@ -91,7 +92,7 @@ async def previews(host, records, previous=None, recover=False):
 
 
 async def sheets(host, rows):
-    """Bounded 128px previews in manifest order. Persist the ID map beside each sheet."""
+    """Bounded 128px previews in manifest order. Return the ID map with each sheet."""
     selected = [row for row in rows if row['status'] == 'successful']
     pages = []
     root = host.roots['job']

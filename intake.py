@@ -142,7 +142,6 @@ def walk(root, directory_name, after='', limit=PAGE):
     require(base is not None, 'unknown_root')
     folder = locate(base, directory_name) if directory_name else base
     cursor = tuple(after.split('/')) if after else ()
-    rows = []
     budget = MAX_INPUTS
 
     def visit(parent, depth):

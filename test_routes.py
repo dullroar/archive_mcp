@@ -11,6 +11,11 @@ class Policy(unittest.TestCase):
         with self.assertRaises(ValueError):
             excluded({}, [(2, 2, 1, 1)])
 
+    def test_mcp_10_repeated_times_are_not_a_join_key(self):
+        p, q = (1, 1, 'A', ''), (2, 2, 'A', '')
+        result = compare({0: [p, q]}, {0: [p, q]})
+        self.assertEqual(result['missing_elevation_pairs'], 2)
+
     def test_mcp_18_comparison(self):
         p, q = (1, 1, 'A', '3.0'), (2, 2, 'B', '')
         a = {0: [p, q]}

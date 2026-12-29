@@ -19,8 +19,12 @@ def peak():
 
 
 async def run(repo):
-    sys.path.insert(0, str(repo))
-    from mcp_tools.decode import HEIC
+    from io import BytesIO
+    from PIL import Image
+    import pillow_heif
+    encoded = BytesIO()
+    pillow_heif.from_pillow(Image.new('RGB', (24, 16), (30, 50, 80))).save(encoded, quality=85)
+    heic = encoded.getvalue()
     with tempfile.TemporaryDirectory() as tmp:
         job = Path(tmp)
         folder = job / 'input'
@@ -31,7 +35,7 @@ async def run(repo):
         for i in range(5081):
             ext, data = ('png', seeds[i % 10])
             if i < 242:
-                ext, data = 'heic', HEIC
+                ext, data = 'heic', heic
             elif i >= 4860:
                 ext, data = 'txt', b'unsupported'
             elif i == 4859:
