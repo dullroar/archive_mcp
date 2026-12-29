@@ -11,7 +11,7 @@ from intake import Rejected
 class Coordinator(IsolatedAsyncioTestCase):
     async def test_mcp_19(self):
         with tempfile.TemporaryDirectory() as folder:
-            root = Path(folder)
+            root = Path(folder).resolve()
             state = root / 'state.json'
             roots = {'job': root}
             desc = SimpleNamespace(inputSchema={}, outputSchema={})

@@ -201,7 +201,7 @@ async def member_dates(host):
 
 async def main(repos, work=None):
     with tempfile.TemporaryDirectory() as tmp:
-        base = Path(tmp)
+        base = Path(tmp).resolve()
         job, src = base / 'job', base / 'input'
         job.mkdir()
         src.mkdir()

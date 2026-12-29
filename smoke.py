@@ -24,7 +24,7 @@ async def connect(name, repo, env, cwd, python=sys.executable):
 
 async def main():
     with tempfile.TemporaryDirectory() as tmp:
-        base = Path(tmp)
+        base = Path(tmp).resolve()
         src, dest = base / 'src', base / 'dest'
         src.mkdir()
         dest.mkdir()

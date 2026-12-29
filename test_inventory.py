@@ -13,8 +13,8 @@ class Scratch(unittest.TestCase):
     def setUp(self):
         temp = tempfile.TemporaryDirectory()
         self.addCleanup(temp.cleanup)
-        self.src = Path(temp.name) / 'src'
-        self.dest = Path(temp.name) / 'out'
+        self.src = Path(temp.name).resolve() / 'src'
+        self.dest = Path(temp.name).resolve() / 'out'
         self.src.mkdir()
         self.dest.mkdir()
         env = patch.dict(os.environ, ARCHIVE_INPUT_ROOTS=json.dumps({'test': str(self.src)}),
