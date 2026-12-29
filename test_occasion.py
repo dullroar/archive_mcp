@@ -89,3 +89,36 @@ class Occasions(IsolatedAsyncioTestCase):
                                    (records, {'0': '2024-02-31'}), (records * 10, {})]:
             with self.assertRaises(ValueError):
                 await review(host, invalid, overrides=overrides)
+
+    async def test_private_landmark_join(self):
+        from unittest.mock import AsyncMock
+        from occasion import landmarks
+
+        refs = [dict(source_id='ref', path='walk/a.jpg', camera_id='camera')]
+        candidates = [dict(source_id='marker', path='park/b.jpg', camera_id='camera', stale_position=True)]
+        result = dict(source_id='marker', position_status='stale', time_status='ok',
+                      time_delta_seconds=-0.043, time_reference_id='ref', within_window=True,
+                      nearest_reference_id=None, distance_band=None, within_radius=False,
+                      repeated_position=False, longitude=1, path='private')
+        response = dict(results=[result], unknown_position=['marker'], coordinates=[1, 2],
+                        references=[dict(source_id='ref', position_status='ok', time_status='ok')],
+                        coverage=dict(references=1, candidates=1, located_references=1, located_candidates=0,
+                                      timed_references=1, timed_candidates=1))
+        host = AsyncMock()
+        host.call.return_value = response
+        report = await landmarks(host, refs, candidates)
+        host.call.assert_awaited_once_with('metadata', 'search_landmarks', references=refs,
+                                           candidates=candidates, radius_m=750, window_seconds=300)
+        self.assertEqual(report['unknown_position'], ['marker'])
+        self.assertTrue(report['results'][0]['within_window'])
+        for term in ('private', 'coordinates', 'longitude', 'camera'):
+            self.assertNotIn(term, str(report))
+        for args in [(refs, []), (refs, refs), (refs, candidates * 26)]:
+            with self.assertRaises(ValueError):
+                await landmarks(host, *args)
+        host.call.assert_awaited_once()
+        for field, wrong in [('source_id', 'other'), ('time_reference_id', 'other'),
+                             ('time_status', 'private path'), ('time_delta_seconds', 400)]:
+            response['results'] = [{**result, field: wrong}]
+            with self.assertRaises(ValueError):
+                await landmarks(host, refs, candidates)

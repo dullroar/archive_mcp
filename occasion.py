@@ -177,3 +177,61 @@ async def review(host, records, *, timezone=None, overrides=None, include_place=
             key = item['source_id']
             results.append(_join(item, by_id[key], zone, overrides.get(key), include_place))
     return {'results': results}
+
+
+async def landmarks(host, references, candidates, *, radius_m=750, window_seconds=300):
+    """Review one bounded selection without exporting positions or creating placement actions."""
+    require(isinstance(references, list) and 1 <= len(references) <= 10 and
+            isinstance(candidates, list) and 1 <= len(candidates) <= 25, 'records')
+    require(type(radius_m) is int and 1 <= radius_m <= 50000 and
+            type(window_seconds) is int and 0 <= window_seconds <= 86400, 'bounds')
+    ids = []
+    for item in references + candidates:
+        require(isinstance(item, dict) and {'source_id', 'path'} <= item.keys() <=
+                {'source_id', 'path', 'root_id', 'camera_id', 'stale_position'}, 'record')
+        sid = item['source_id']
+        require(isinstance(sid, str) and 0 < len(sid) <= 128 and sid not in ids, 'source_id')
+        ids.append(sid)
+    data = await host.call('metadata', 'search_landmarks', references=references, candidates=candidates,
+                           radius_m=radius_m, window_seconds=window_seconds)
+    ref_ids, candidate_ids = ids[:len(references)], ids[len(references):]
+    # Never forward server payloads wholesale. Bind every comparison to the supplied occurrences.
+    results, refs = [], []
+    for field, expected, output in [('references', ref_ids, refs), ('results', candidate_ids, results)]:
+        rows = data.get(field)
+        require(isinstance(rows, list) and len(rows) == len(expected), 'manifest_count')
+        for row, sid in zip(rows, expected, strict=True):
+            require(isinstance(row, dict) and row.get('source_id') == sid, 'manifest_ids')
+            entry = dict(source_id=sid)
+            for name in ('position_status', 'time_status'):
+                code = row.get(name)
+                require(isinstance(code, str) and re.fullmatch('[a-z][a-z_0-9]{0,63}', code), 'status')
+                entry[name] = code
+            output.append(entry)
+            if field == 'references':
+                continue
+            for name in ('nearest_reference_id', 'time_reference_id'):
+                require(name in row and (row[name] is None or row[name] in ref_ids), 'reference_id')
+                entry[name] = row[name]
+            for name in ('within_radius', 'within_window', 'repeated_position'):
+                require(type(row.get(name)) is bool, 'flag')
+                entry[name] = row[name]
+            band, delta = row.get('distance_band'), row.get('time_delta_seconds')
+            require(band in (None, 'le_25m', 'le_100m', 'le_250m', 'le_500m', 'le_750m',
+                             'le_1000m', 'le_5000m', 'gt_5000m') and
+                    (band is None) == (entry['nearest_reference_id'] is None) and
+                    (band is not None or not entry['within_radius']), 'distance')
+            require((delta is None or type(delta) in (int, float) and abs(delta) < 4e11) and
+                    (delta is None) == (entry['time_reference_id'] is None) and
+                    entry['within_window'] == (delta is not None and abs(delta) <= window_seconds), 'time')
+            entry.update(distance_band=band, time_delta_seconds=delta)
+    unknown = [r['source_id'] for r in results if r['position_status'] not in ('ok', 'no_reference')]
+    require(data.get('unknown_position') == unknown, 'unknown_position')
+    coverage = {}
+    for name, rows in [('references', refs), ('candidates', results)]:
+        coverage[name] = len(rows)
+        coverage['located_' + name] = sum(r['position_status'] in ('ok', 'no_reference') for r in rows)
+        coverage['timed_' + name] = sum(r['time_status'] in ('ok', 'floating', 'no_reference', 'incompatible_clock')
+                                        for r in rows)
+    require(data.get('coverage') == coverage, 'coverage')
+    return dict(references=refs, results=results, coverage=coverage, unknown_position=unknown)
