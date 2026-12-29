@@ -77,7 +77,7 @@ conformance suite. Keep these files identical across the six repositories.
 ## Local host adapters
 
 See [Archive review and workspace handoff](HANDOFF.md) for MCP-27 through
-MCP-40. These Python adapters run in the trusted local host. They add no
+MCP-41. These Python adapters run in the trusted local host. They add no
 remote move, retirement, OCR or inference tools to the ZIP server.
 
 ## Development

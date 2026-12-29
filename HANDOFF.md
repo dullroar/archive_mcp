@@ -292,3 +292,58 @@ grant no permission to move, replace or delete a file.
 Run `python review_fixture.py <repos>` with the Archive environment.
 Supply the parent of the FFmpeg and VIPS checkouts. Install FFmpeg with
 libx264 on PATH. The test uses synthetic media and temporary storage.
+
+## MCP-41 — Move whole collections and reconcile the index
+
+Use `collection_move` only in the private local host. Each step renames
+one directory on the same volume. There is no per-file placement limit.
+Use stable trees with no concurrent writers. Keep a separate copy of the
+original index and the approved plan until the operation is complete.
+
+```python
+import collection_move
+import placement
+
+review = placement.takeout(baseline_csv, expected_sha256, ledger)
+index = dict(review, active=sorted(active_ids), occurrences=occurrences,
+             placements={'t7': 'already-reviewed/item.jpg'},
+             pins={str(baseline_csv): expected_sha256, str(ledger): review['ledger']})
+changes = {'first': 'sorted/first', 'second': 'sorted/second'}
+plan = collection_move.preview(root, changes, index, verification='sha256')
+# Show the plan and the private index to the owner. Stop for approval.
+result = collection_move.apply(root, plan, approved_token, journal, index)
+current = result['index']
+undo = collection_move.reverse_preview(root, plan, index)
+# A reverse move requires separate approval. Apply it with current.
+```
+
+- Use absolute Path objects for the managed root, review files and private
+  SQLite journal. Keep the journal outside the root. Use relative paths
+  with forward slashes in the index and changes. Destination parents must
+  exist. Each new directory name must be free, also after case folding.
+  Do not nest or chain moves. Unrelated siblings stay in place.
+- Use string target IDs and a JSON list of active IDs. Include each file
+  in the trees exactly once in the active targets. The host checks all
+  active targets, including those outside the trees. Put prior exceptions
+  in `placements` by ID with their actual path outside the moves. Use an
+  empty mapping if there are none. Add all other review inputs to `pins`
+  with their absolute paths and trusted SHA-256 values. Keep them outside
+  the moves. The host always hashes the pinned inputs.
+- Use the MCP-33 occurrence fields. An active path must match the target,
+  a path in its history or the prior placement. The result preserves the
+  target IDs, decisions, inactive rows and repeated album memberships.
+  Save the returned index as a new snapshot. Changed paths retain their
+  old values in `history`. Only active rows appear in `result['live']`.
+  Use `catalog.publish` with the new index to build a separate browser.
+- The default `metadata` check uses file IDs, sizes and modification times.
+  It cannot prove byte equality. Use `sha256` for fresh hashes of all active
+  files. Check `hashed_files`, `moved_files` and `read_only_directories` in
+  the plan. The last field lists Windows read-only flags or directories
+  with no POSIX write bits. The host never changes permissions or ACLs.
+  It does not hydrate files, copy across volumes or retire sources.
+  Sync status stays unknown.
+- The batch is not atomic. Retry with the original inputs, plan, approval
+  and journal after a stop. The host verifies both completed and pending
+  trees before it continues. A change to a pin, tree or read-only flag
+  invalidates the plan. Stop and reconcile any partial moves before you
+  request a new approval. Never discard the journal to bypass a mismatch.
