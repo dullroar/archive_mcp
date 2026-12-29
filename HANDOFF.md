@@ -167,3 +167,19 @@ The adapter checks the old name is absent and hashes the document once per
 pair per call. Hold unresolved rows if evidence is missing. Only exact images
 in the approved collection can skip. The report includes survivor_id for
 traceability. It never changes the catalog, source history, files or ledger.
+
+## MCP-34 — Private landmark review
+
+Call `await occasion.landmarks(host, references, candidates, radius_m=750,
+window_seconds=300)` with 1–10 references and 1–25 candidates. Each record
+has a distinct opaque source_id, an exact path and optionally a metadata
+root_id. Include the same camera_id only for a known common camera. Set
+stale_position on suspect GPS readings. Use a single request to check
+repeated positions within the selection.
+
+Review within_radius and within_window independently. The nearest
+reference may differ for each. Time deltas are candidate minus reference
+in seconds. A row in unknown_position can still match by time. Check
+coverage and the two status codes before interpreting a false flag.
+The adapter checks the IDs and omits coordinates, paths and camera IDs.
+It creates no placement decision.
