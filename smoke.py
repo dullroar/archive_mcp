@@ -39,7 +39,12 @@ async def main():
                     result = await client.call_tool(name, args)
                     assert not result.is_error, result.content
                     return result.structured_content
-                assert len(tools) == 10
+                assert len(tools) == 11 and 'create_zip' in tools
+                if not attempt:
+                    args = dict(items=[dict(items[0], member='nested/a.zip')], destination='new.zip')
+                    draft = await call('create_zip', **args)
+                    packed = await call('create_zip', **args, token=draft['token'])
+                    assert packed['status'] == 'verified', packed
                 assert (await call('list_roots'))['input_roots'] == [str(src)]
                 assert (await call('capabilities'))['input_roots'] == ['fixture']
                 assert (await call('inspect_archive', item=items[0]))['entries'] == 2
@@ -56,7 +61,7 @@ async def main():
                 if attempt:
                     assert (await call('verify_extraction', items=items, token=token))['verified'] == 2
         assert original == (src / 'a.zip').read_bytes()
-        print('10 archive tools, restart and readback passed')
+        print('11 archive tools, restart and readback passed')
 
 
 if __name__ == '__main__':

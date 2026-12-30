@@ -19,7 +19,7 @@ MAX_NESTED = 256 * 1024**2
 MAX_NESTING = 3
 MAX_DIRECTORY = 32 * 1024**2
 ZIP_ERRORS = (zipfile.BadZipFile, EOFError, zlib.error, struct.error, RuntimeError, NotImplementedError)
-PACKAGES = {'.docx', '.xlsx', '.pptx', '.odt', '.ods', '.odp', '.epub', '.apk', '.jar'}
+PACKAGES = {'.docx', '.xlsx', '.pptx', '.odt', '.ods', '.odp', '.epub', '.apk', '.jar', '.kmz', '.xps', '.pages', '.docm', '.xlsm', '.pptm'}
 
 
 def zip64_trailer_size():
@@ -131,7 +131,7 @@ def visit(item, mode='list', callback=None, deep=False, budget=None):
                     row['status'] = 'sidecar_limit'
                 if suffix in PACKAGES:
                     row['package'] = suffix[1:]
-                nested = deep and suffix == '.zip' and not info.is_dir()
+                nested = deep and suffix in {'.zip', '.kmz'} and not info.is_dir()
                 selected = mode != 'routes' or suffix in {'.gpx', '.kml'}
                 if not nested and not selected:
                     continue

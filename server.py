@@ -11,11 +11,12 @@ from pydantic import BaseModel, ConfigDict, Field
 
 import mcp_fs_policy as fs
 import archives
+import packing
 import extraction
 import intake
 
 mcp = MCPServer('archive', version=package_version('mcp'), log_level='WARNING')
-VERSION = '0.2.0'
+VERSION = '0.4.0'
 Identifier = Annotated[str, Field(min_length=1, max_length=128)]
 Name = Annotated[str, Field(min_length=1, max_length=2048)]
 Token = Annotated[str, Field(pattern='^[a-f0-9]{64}$')]
@@ -28,6 +29,10 @@ class Input(BaseModel):
     id: Identifier
     root: Identifier = 'default'
     path: Name
+
+
+class PackInput(Input):
+    member: Name
 
 
 Sources = Annotated[list[Input], Field(min_length=1, max_length=extraction.MAX_PARTS)]
@@ -68,17 +73,34 @@ def page(rows, start, limit):
 
 @guarded
 def capabilities() -> dict[str, Any]:
-    """Show effective aliases, path forms, backend and restrictions."""
-    return {'version': VERSION, 'backend': 'stdlib zipfile ' + sys.version.split()[0],
+    """Discover ZIP creation, verified extraction and handoffs to media, mail, GPX, Pandoc and metadata."""
+    return {'handoffs': {
+                'ZIP/KMZ': 'plan_extraction -> extract -> verify_extraction -> gpx.write_gpx for KML',
+                'mbox': 'mbox.inspect_mbox -> export_eml -> inspect_eml -> export_attachment',
+                'video': 'ffmpeg.probe -> generate_thumbnail -> vips.get_info',
+                'image': 'vips.verify_decode -> convert_image -> metadata.compare_metadata',
+                'document': 'pandoc.list_pandoc_formats -> pandoc_convert -> metadata.inspect_file',
+                'index': 'metadata.query_sqlite -> SELECT extension(path),count(*) FROM files GROUP BY 1',
+                'output': 'Use the verified output path under a permitted peer input root. Never pipe bytes.'},
+            'version': VERSION, 'backend': 'stdlib zipfile ' + sys.version.split()[0],
             'input_roots': sorted(intake.roots()), 'output_roots': ['derivatives'] if intake.output() else [],
             'paths': 'absolute or root-relative, no globs', 'page': intake.PAGE,
             'inputs': intake.MAX_INPUTS, 'parts': extraction.MAX_PARTS,
             'inventory_depth': intake.MAX_DEPTH, 'max_entries': archives.MAX_ENTRIES,
             'expanded_bytes': archives.MAX_EXPANDED, 'nested_bytes': archives.MAX_NESTED,
             'nesting': archives.MAX_NESTING, 'formats': ['ZIP', 'ZIP64'],
-            'methods': ['store', 'deflate'], 'volumes': 'independent parts only',
+            'create': 'create_zip', 'methods': ['store', 'deflate'], 'volumes': 'independent parts only',
             'read_fields': ['name', 'index', 'timestamp', 'unix_mode', 'size', 'crc32', 'compressed'],
-            'unsupported': ['true split volumes', 'encryption', 'create', 'edit', 'retire', 'other formats']}
+            'unsupported': ['true split volumes', 'encryption', 'in-place edit', 'retire', 'other formats']}
+
+
+@guarded
+def create_zip(items: Annotated[list[PackInput], Field(min_length=1, max_length=1000)],
+               destination: Name, method: Literal['store', 'deflate'] = 'deflate',
+               token: Token | None = None) -> dict[str, Any]:
+    """Preview exact paths and member names. Repeat with the token to publish a verified new ZIP.
+    Use a filename in the output root. No overwrite. Pass it to inspect_archive under an input grant."""
+    return packing.create(records(items), destination, method, token)
 
 
 @guarded

@@ -29,9 +29,18 @@ ALLOWED = {
     'mbox': {'capabilities', 'inspect_mbox', 'export_metadata_csv', 'export_eml'},
     'pandoc': {'pandoc_convert', 'list_pandoc_formats'},
 }
+ALLOWED['archive'].update({'inventory', 'inspect_manifest', 'inspect_archive', 'create_zip'})
+ALLOWED['metadata'].update({'largest_files', 'query_sqlite', 'audit_metadata', 'inspect_container',
+                            'read_document_attributes', 'compare_metadata', 'write_metadata', 'copy_metadata',
+                            'export_metadata_csv', 'apply_metadata_manifest'})
+ALLOWED['gpx'].update({'write_gpx', 'export_summary_csv', 'export_segment_csv', 'export_elevation_profile'})
+ALLOWED['vips'].update({'convert_image', 'prepare_image_batch', 'make_tiled_tiff'})
+ALLOWED['ffmpeg'].update({'convert_video', 'extract_audio', 'remux_video', 'trim_media'})
+ALLOWED['mbox'].update({'inspect_eml', 'export_attachment'})
 for allowed in ALLOWED.values():
     allowed.add('list_roots')
-READS = {'inspect_mbox', 'search_landmarks', 'list_roots', 'read_date_manifest', 'capabilities', 'inspect_file', 'read_metadata', 'inspect_gpx', 'validate_gpx',
+READS = {'inspect_eml', 'query_sqlite', 'audit_metadata', 'inspect_container', 'read_document_attributes',
+         'compare_metadata', 'inventory', 'inspect_manifest', 'inspect_archive', 'inspect_mbox', 'search_landmarks', 'list_roots', 'read_date_manifest', 'capabilities', 'inspect_file', 'read_metadata', 'inspect_gpx', 'validate_gpx',
          'summarize_gpx', 'probe', 'get_info', 'list_members', 'verify_extraction', 'list_pandoc_formats'}
 
 
@@ -386,7 +395,13 @@ class Host:
             require(Draft202012Validator(desc.output_schema).is_valid(value), 'bad_result')
         if value is None:
             require(len(result.content) == 1, 'bad_result')
-            value = json.loads(result.content[0].text)
+            text = result.content[0].text
+            if server == 'pandoc':
+                require(not any(line.startswith('Error:') or '→ Error:' in line
+                                for line in text.splitlines()), 'conversion_failed')
+                value = dict(status='ok', text=text)
+            else:
+                value = json.loads(text)
         require(isinstance(value, dict), 'bad_result')
         if value.get('error') or value.get('status') == 'error' or value.get('ok') is False:
             raise ToolFailure(server, tool, value)

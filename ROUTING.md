@@ -9,7 +9,13 @@ Windows Claude and Codex use local stdio. The client sets the working directory.
 | file_metadata | inspect_file | path | exact | Inspect first. Use a root-relative path. The 2.2.0 content limit is 64 MiB. |
 | file_metadata | read_document_attributes | path | exact | Markdown or HTML up to 2 MiB. |
 | file_metadata | read_metadata | path | exact | Select canonical fields. Check unavailable fields. |
-| file_metadata | audit_metadata | directory | directory | Depth 0–2, 100 files, 500 entries, 256 MiB. |
+| file_metadata | audit_metadata | directory | directory | Follow next_cursor. Depth 0–2, 100 files per page, 500 entries. |
+| file_metadata | query_sqlite | path | exact | Omit SQL for schema. Read a closed snapshot. |
+| file_metadata | inspect_container | path | exact | Check the signature and PDF parsing before OCR. |
+| file_metadata | largest_files | directory | directory | Rank without content reads. Preview a private manifest. |
+| mbox | inspect_eml | path | exact | Identify attachment indices without exposing names. |
+| mbox | export_attachment | path | exact | Use the EML ID and a new output path. Inspect the result. |
+| gpx | write_gpx | paths | list | Write one private geometry derivative from KML or GPX. |
 | file_metadata | write_metadata | source | exact | Preview. Apply with the token to a new destination. Read back. |
 | file_metadata | copy_metadata | source | exact | Check the donor and preview before applying. |
 | file_metadata | apply_metadata_manifest | records | list | Up to 25 edits with preview. |
@@ -23,7 +29,7 @@ Windows Claude and Codex use local stdio. The client sets the working directory.
 | gpx | aggregate_gpx | paths | list-glob | Set object_kind. |
 | gpx | compare_gpx | path_a | exact | Supply a second exact path in path_b. |
 | gpx | export_points_csv | paths | list-glob | Keep coordinates local. Use an existing output parent and a new filename. |
-| ffmpeg | probe | input | glob | Probe before and after. Use root-relative paths. Last component only, 16 matches, 4096 entries. |
+| ffmpeg | probe | input | glob | Probe large local files. Check detection_partial. Use root-relative paths. Last component only, 16 matches, 4096 entries. |
 | ffmpeg | convert_audio | input | glob | Use a profile. Supply an existing output directory for a glob. |
 | ffmpeg | convert_video | input | exact | Use a named profile. |
 | ffmpeg | extract_audio | input | exact | Verify with probe. |
