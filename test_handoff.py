@@ -80,6 +80,42 @@ class Handoff(IsolatedAsyncioTestCase):
             with self.assertRaisesRegex(Rejected, 'staging_denied'):
                 await check()
 
+    async def test_mail_grants_and_retry_policy(self):
+        from host import READS, contract
+        src, dst = self.base / 'source', self.base / 'derivatives'
+        src.mkdir()
+        dst.mkdir()
+        (src / 'mail.mbox').write_bytes(b'')
+        common = dict(MBOX_MCP_INPUT_ROOTS=str(src), MBOX_MCP_OUTPUT_ROOTS=str(dst),
+                      GPX_MCP_INPUT_ROOTS='other', MBOX_MCP_TOKEN='private')
+        child = environment('mbox', common)
+        self.assertEqual(child['MBOX_MCP_INPUT_ROOTS'], str(src))
+        self.assertEqual(child['MBOX_MCP_OUTPUT_ROOTS'], str(dst))
+        self.assertNotIn('GPX_MCP_INPUT_ROOTS', child)
+        self.assertNotIn('MBOX_MCP_TOKEN', child)
+        self.assertNotIn('MBOX_MCP_INPUT_ROOTS', environment('gpx', common))
+        self.assertIn('inspect_mbox', READS)
+        for tool in ('export_metadata_csv', 'export_eml'):
+            self.assertNotIn(tool, READS)
+            self.assertEqual(contract({}, 'mbox', tool), ('absent', 'absent'))
+        with self.assertRaisesRegex(Rejected, 'unapproved_tool'):
+            contract({}, 'mbox', 'send_mail')
+        host = Host({}, {'source': src, 'job': dst}, {}, self.base / 'state')
+        async def call(server, tool):
+            self.assertEqual(server, 'mbox')
+            if tool == 'capabilities':
+                return {'inputs': 1}
+            self.assertEqual(tool, 'list_roots')
+            return dict(input_roots=[str(src)], output_roots=[str(dst)])
+        host.call = call
+        async def check(n):
+            return await host.preflight('source', 'job', files=['mail.mbox'],
+                                        servers=['mbox'], batches={'mbox': n})
+        report = await check(1)
+        self.assertEqual(report['bindings']['mbox'], dict(input_root=str(src), output_root=str(dst)))
+        with self.assertRaisesRegex(Rejected, 'batch_limit'):
+            await check(2)
+
     async def test_underlying_error(self):
         session = NS(call_tool=AsyncMock(return_value=NS(is_error=True, structured_content={
             'code': 'invalid_input', 'message': 'private'})))

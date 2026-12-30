@@ -69,6 +69,9 @@ For a Takeout ZIP, use the [intake steps](#intake) below. Keep the ZIP and
 ask `vips` to make a thumbnail from an extracted photo. Check its dimensions
 with `get_info` and use `metadata` to check the fields you need to preserve.
 
+For Takeout mail, use the [mailbox handoff](HANDOFF.md#takeout-mail).
+It shows how to add the optional `mbox` client to this repository's Python host.
+
 ## Intake
 
 1. Call `capabilities`. Use `inventory` on a stable directory. Pass `next` as
