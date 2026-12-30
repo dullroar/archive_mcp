@@ -11,7 +11,8 @@ directory. Check the exit status before using the catalog.
 python discover.py "$REPOS" "$CATALOG" && python check_routes.py "$CATALOG"
 ```
 
-Discovery starts metadata, GPX, FFmpeg, vips and Pandoc from each checkout's
+The full catalog requires all six peers. A host job can select a subset.
+Discovery starts metadata, GPX, FFmpeg, vips, Pandoc and mbox from each checkout's
 `.venv`. It checks fresh processes. A client can still have cached schemas.
 Use `python smoke.py` to check the archive server separately.
 

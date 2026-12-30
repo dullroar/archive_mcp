@@ -13,9 +13,9 @@ from mcp.client.stdio import stdio_client
 async def inspect(repo, scratch):
     python = repo / ('.venv/Scripts/python.exe' if os.name == 'nt' else '.venv/bin/python')
     env = {'PYTHONDONTWRITEBYTECODE': '1'}
-    for prefix in ['VIPS_MCP', 'FFMPEG_MCP', 'METADATA', 'GPX_MCP']:
+    for prefix in ['VIPS_MCP', 'FFMPEG_MCP', 'METADATA', 'GPX_MCP', 'MBOX_MCP']:
         for direction in ['INPUT', 'OUTPUT']:
-            env[f'{prefix}_{direction}_ROOT' + ('S' if prefix == 'GPX_MCP' else '')] = scratch
+            env[f'{prefix}_{direction}_ROOT' + ('S' if prefix in ('GPX_MCP', 'MBOX_MCP') else '')] = scratch
     params = StdioServerParameters(command=str(python), args=[str(repo / 'server.py')], cwd=scratch, env=env)
     async with stdio_client(params) as streams, ClientSession(*streams) as client:
         info = await client.initialize()
@@ -31,15 +31,16 @@ async def inspect(repo, scratch):
 
 
 async def main(root, output):
+    peers = ('metadata', 'gpx', 'ffmpeg', 'vips', 'pandoc', 'mbox')
     catalog = {}
     with tempfile.TemporaryDirectory() as scratch:
-        for name in ['metadata', 'gpx', 'ffmpeg', 'vips', 'pandoc']:
+        for name in peers:
             try:
                 catalog[name] = await asyncio.wait_for(inspect(root / (name + '_mcp'), scratch), 35)
             except Exception as exc:
                 print(name, repr(exc), file=sys.stderr)
     output.write_text(json.dumps(catalog, indent=2), encoding='utf-8')
-    return int(len(catalog) != 5)
+    return int(len(catalog) != len(peers))
 
 
 if __name__ == '__main__':
