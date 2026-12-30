@@ -2,3 +2,5 @@ mcp>=2.3.0,<3
 jsonschema>=4,<5
 pywin32>=306 ; sys_platform == "win32"
 Send2Trash==1.8.3 ; sys_platform == "win32"
+libarchive-c==5.3
+backports.zstd>=1,<2 ; python_version < "3.14"

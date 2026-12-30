@@ -29,7 +29,8 @@ ALLOWED = {
     'mbox': {'capabilities', 'inspect_mbox', 'export_metadata_csv', 'export_eml'},
     'pandoc': {'pandoc_convert', 'list_pandoc_formats'},
 }
-ALLOWED['archive'].update({'inventory', 'inspect_manifest', 'inspect_archive', 'create_zip'})
+ALLOWED['archive'].update({'inventory', 'inspect_manifest', 'inspect_archive', 'create_zip',
+                           'list_archive_formats', 'convert_archive'})
 ALLOWED['metadata'].update({'largest_files', 'query_sqlite', 'audit_metadata', 'inspect_container',
                             'read_document_attributes', 'compare_metadata', 'write_metadata', 'copy_metadata',
                             'export_metadata_csv', 'apply_metadata_manifest'})
@@ -39,7 +40,7 @@ ALLOWED['ffmpeg'].update({'convert_video', 'extract_audio', 'remux_video', 'trim
 ALLOWED['mbox'].update({'inspect_eml', 'export_attachment'})
 for allowed in ALLOWED.values():
     allowed.add('list_roots')
-READS = {'inspect_eml', 'query_sqlite', 'audit_metadata', 'inspect_container', 'read_document_attributes',
+READS = {'list_archive_formats', 'inspect_eml', 'query_sqlite', 'audit_metadata', 'inspect_container', 'read_document_attributes',
          'compare_metadata', 'inventory', 'inspect_manifest', 'inspect_archive', 'inspect_mbox', 'search_landmarks', 'list_roots', 'read_date_manifest', 'capabilities', 'inspect_file', 'read_metadata', 'inspect_gpx', 'validate_gpx',
          'summarize_gpx', 'probe', 'get_info', 'list_members', 'verify_files', 'index_blogger_page', 'verify_extraction', 'list_pandoc_formats'}
 
