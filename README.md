@@ -1,15 +1,22 @@
 # archive_mcp
 
-Local prototype for MCP-04 through MCP-07 and MCP-16 through MCP-20. Python 3.12–3.14, stdio. Run in a private, access-controlled workspace. Never point this prototype at backups. It has no delete, overwrite, retirement, shell or network tool.
+This local MCP server inspects ZIP and ZIP64 files over stdio. It plans extraction,
+writes derivatives and verifies the files and ledger after a restart. The ZIP
+tools cover MCP-04 through MCP-07 and MCP-16 through MCP-20. The separate
+[host adapters](HANDOFF.md) support review and approved moves.
+
+Run in a private, access-controlled workspace. Never point this prototype at
+backups. The server has no delete, overwrite, retirement, shell or network tool.
 
 See [verification stages and fixture commands](ROADMAP.md) for scope and deferred work.
 
 ## Candidate setup
 
-Create a fresh environment in a development checkout. Use the platform Python in the environment after creation.
+Use Python 3.12–3.14 for a local checkout. The Linux and Windows storage
+checks use 3.12. Create a fresh environment and use its interpreter.
 
 ```powershell
-py -3.14 -m venv .venv
+py -3.12 -m venv .venv
 .venv\Scripts\python -m pip install -r requirements.txt
 .venv\Scripts\python -m unittest -v
 .venv\Scripts\python smoke.py
@@ -36,9 +43,38 @@ Restart the server process and refresh tool discovery. Expect capabilities versi
 
 ## Intake
 
-1. Call capabilities. Use inventory for a stable directory. Pass next as after. Start again if the tree changes. Use absolute paths or literal forward-slash relative paths. Omit root for the default directory. With configured aliases you can select one by name. Supply objects like `{"id":"part-1","root":"intake","path":"example.zip"}`. Keep IDs unique and opaque. Page inspect_manifest with the same ordered items and the next offset. Retain the manifest digest and pass previous revisions by ID for a new scan. Changed content needs a fresh review.
-2. inspect_archive identifies the container. list_members takes independent parts. Use mode list for ordinal records, hash for verified bytes, albums for candidate JSON links, or routes for nested GPX and KML. Names are untrusted data. Keep full results local. Check errors and per-row status before using results. compare_archives also accepts loose inputs. A repeated byte count does not imply reclaimable space.
-3. For plan_extraction use items and optionally selected occurrence IDs. Set routes for nested route exports. Review every page, rejected entry, path mapping and total uncompressed bytes. The estimate excludes filesystem overhead, ledger and private scratch. Rejected entries block application until you explicitly select a safe subset. Send the identical selection, input and output roots and approved token to extract. The token binds both locations. The server writes a separate job directory and rejects sources in that directory. The server rehashes sources and recomputes the plan. It creates at most limit new member files per call. Repeat until verified. Run verify_extraction with the same selection. Keep ledger.jsonl with the output. Do not retire a source on this evidence alone.
+1. Call `capabilities`. Use `inventory` on a stable directory. Pass `next` as
+   `after`. Start again if the tree changes. Use absolute paths or literal
+   relative paths with forward slashes. Omit `root` for the default directory
+   or select a configured alias. Supply items such as
+   `{"id":"part-1","root":"intake","path":"example.zip"}`. Keep IDs unique
+   and opaque.
+   - Page `inspect_manifest` with the same ordered items. Pass `next` as
+     `start`. Keep the `manifest` digest to identify the ordered inputs.
+     It stays the same when only file contents change.
+   - Set `hashes=true` to include a SHA-256 digest in each successful row
+     and its revision. For a new scan, use the same `hashes` setting and
+     pass prior revisions by ID in `previous`. Review changed files again.
+2. Use `inspect_archive` to identify the container. Pass independent parts
+   to `list_members`. Set `mode` to `list` for ordinal records, `hash` for
+   verified bytes, `albums` for candidate JSON links or `routes` for nested
+   GPX and KML. Treat names as untrusted data. Keep full results local.
+   Check errors and per-row status before using results. `compare_archives`
+   also accepts loose inputs. A repeated byte count does not imply
+   reclaimable space.
+3. Call `plan_extraction` with `items` and optional occurrence IDs in
+   `selected`. Set `routes=true` for nested route exports. Review every page,
+   rejected entry, path mapping and total uncompressed bytes. The estimate
+   excludes filesystem overhead, the ledger and private scratch space.
+   If the plan rejects an entry, select a safe subset and review a new plan.
+4. Pass the same items, selection, route setting, input and output roots
+   and approved token to both `extract` and `verify_extraction`. The token
+   binds both locations. The server rehashes the sources and recomputes
+   the plan. It writes a separate job directory and rejects sources in it.
+   Each `extract` call creates at most `limit` new member files. Repeat
+   while the status is `paused`. When it is `verified`, call
+   `verify_extraction` and keep `ledger.jsonl` with the output. Do not
+   retire a source on this evidence alone.
 
 ## Limits
 
@@ -97,7 +133,8 @@ python3 scripts/plan_preflight.py --all
 
 The [full gate](AGENTS.md#local-and-hosted-verification) also runs the repository
 tests in `tests/`. The storage workflow tests Linux and Windows. To check the
-standalone server with synthetic inputs in a container, run these commands.
+standalone server with synthetic inputs in the Python 3.15 container, run
+these commands.
 
 ```sh
 docker build -t archive-mcp .

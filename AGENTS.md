@@ -7,11 +7,11 @@ Use synthetic fixtures. Keep personal media and review data outside the checkout
 
 ## Standing rules
 
-1. **No private data in tracked files.** Do not put PII, secrets, keys, tokens, passwords, personal paths or private host names in a file that Git tracks, because the repository can become public and its history keeps deleted text. This includes memory, plans, docs, logs and examples. Use placeholders. Keep working files outside the repository (see `~/repo-work` below).
-2. **Start all work on a branch.** Do not commit to `main` directly, because a change reaches `main` only through a PR whose checks pass. This applies in a Git worktree too. A worktree does not replace a branch: create the branch first, or create the worktree with a new branch (`git worktree add -b <branch> <path>`).
-3. **Write documents in Simplified Technical English** (ASD-STE100), or close to it. Use short sentences, one idea in each, active voice, simple words and consistent terms. The readers are technical and worldwide. Many do not read English as a first language. This rule applies to all Markdown and other English text.
-4. **Do not push, publish or force-push** without authorization from the user, because other people can see a push and you cannot fully undo it. When the user says "PR it" or runs `/prit`, that is authorization to push the current branch, open a PR, merge it and delete the merged branch. See `docs/prit.md`. It does not cover other branches or force-push.
-5. **Do not weaken the controls.** They are the evidence that a change is safe, so a weaker control hides the problem. You may run the local checks at any time. CI runs them in all cases. Do not change or disable the controls, the pin (`scripts/controls-requirements.txt`), `controls.toml` or the workflows to make an unrelated task pass. The driver checks the gate and `touches` of each step. A change to the gate or a file outside `touches` fails the step. For routing, see `docs/routing.md`.
+1. Keep PII, secrets, keys, tokens, passwords, personal paths and private host names out of all tracked files. This includes memory, plans, docs, logs and examples. Use placeholders. Git history retains deleted text. Keep working files outside the repository (see [the plan index](plans/AGENTS.md)).
+2. Start all work on a branch, including in a linked worktree. Create the branch first or use `git worktree add -b <branch> <path>`. Change `main` only through a PR whose checks pass.
+3. Use Simplified Technical English (ASD-STE100) or close to it for all Markdown and other English text. Use short sentences, one idea per sentence, active voice, simple words and consistent terms.
+4. Get user authorization before you push, publish or force-push. "PR it" or `/prit` authorizes you to push the current branch, open a PR, merge it and delete the merged branch. This excludes other branches and force-push. See [the PR guide](docs/prit.md).
+5. Keep the controls intact. You may run local checks at any time. CI always runs them. Do not change or disable the controls, the pin (`scripts/controls-requirements.txt`), `controls.toml` or the workflows to make an unrelated task pass. The driver fails a step if you change its gate or a file outside `touches`. See [routing](docs/routing.md).
 6. User instructions come first. If sources conflict, use this order: user, this file, the named plan, `docs/`, `memory/`, code and tests, old notes.
 
 <!-- BEGIN SHARED IMPLEMENTATION RULE -->
@@ -52,7 +52,7 @@ gist: "Read me when: <the situation in which an agent needs this file>"
 
 ### Generated indexes
 
-Run `python3 scripts/build_indexes.py` after any change to a memory, a plan or a script. CI runs the same script with `--check` and fails if an index is stale. Run `python3 scripts/check_context.py` to run all checks.
+Run `python3 scripts/build_indexes.py` after any change to a memory, a plan or a script. CI checks index freshness and fails if an index is stale.
 
 ## Validation
 

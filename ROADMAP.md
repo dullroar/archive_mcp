@@ -41,5 +41,12 @@ source IDs, digests and warnings. No face inference, uploads or relocation.
 Run in the archive checkout with Python 3.12 or newer.
 
 - `python -m unittest -v` and `python smoke.py` run the local tests and stdio replay.
-- `python fixture.py <trusted-repos> <work-root>` tests all four candidate worktrees with the GPX main checkout and this archive checkout. The work root contains each repo's astra/worktrees/intake. Omit it to use deployed repo sources. Each fleet member needs its own environment. The metadata and vips WSL base environments need dependencies before this will work there.
+- `python fixture.py <trusted-repos>` runs this checkout and the five sibling
+  servers under `<trusted-repos>`. For each sibling, the fixture looks for
+  the interpreter in `.venv-astra` first, then `.venv`. Check the dependencies
+  in the environment it selects.
+- Add `<work-root>` as the second argument to use
+  `<work-root>/<repo>/astra/worktrees/intake/server.py` for metadata,
+  Pandoc, FFmpeg and vips. The interpreters still come from the sibling
+  checkouts. Only this mode runs `member_dates` and `batch_fixture`.
 - With the vips test interpreter, run `python visual_fixture.py <candidate-vips>`. For the Windows volume fixture install pillow-heif 1.9.0 in an isolated vips test environment, then run `python volume_fixture.py <candidate-vips>`. The HEIC fixture uses its local encoder. The peak is for the client process only. The corpus deliberately reuses eleven distinct images. Do not extrapolate to distinct masters.
