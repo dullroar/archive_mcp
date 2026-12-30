@@ -256,3 +256,11 @@ docker run --rm --network none archive-mcp python smoke.py
 ## License
 
 [MIT](LICENSE)
+
+## Check all seven servers
+
+With all six trusted peer checkouts and their virtual environments installed,
+run `python fleet_smoke.py /path/to/repos` with the Archive interpreter.
+This optional test unpacks a synthetic ZIP and passes local paths over stdio.
+It checks mail, image, audio, SQLite, document and route results. It uses
+temporary folders and requires no personal files or client registration.
