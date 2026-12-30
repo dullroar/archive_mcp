@@ -88,3 +88,77 @@ class DynamicRoots(Scratch):
                     extraction.apply(items, plan['token'])
             rows = intake.walk('default', str(self.src))['rows']
             self.assertEqual(intake.source(rows[0]), self.src / 'item.zip')
+
+
+class ReviewManifest(Scratch):
+    def expected(self, name, data=b'abc', **kwargs):
+        import hashlib
+        return {**self.item(name), 'expected_size': len(data),
+                'expected_sha256': hashlib.sha256(data).hexdigest(), **kwargs}
+
+    def test_shared_source_and_independent_expectations(self):
+        import copy
+        for name in ('abc', 'replaced'):
+            (self.src / name).write_bytes(b'abc')
+        changed = self.src / 'replaced'
+        stamp = changed.stat().st_mtime_ns
+        changed.write_bytes(b'abd')
+        os.utime(changed, ns=(stamp, stamp))
+        (self.src / 'empty').touch()
+        items = [self.expected('abc', id='a'), self.expected('replaced'),
+                 self.expected('abc', id='b'), self.expected('empty', b''),
+                 self.expected('absent'), self.expected('abc', b'abd', id='c'),
+                 self.expected('abc', b'ab', id='d')]
+        saved = copy.deepcopy(items)
+        with patch.object(intake, 'digest', wraps=intake.digest) as digest:
+            rows = intake.verify_files(items)['rows']
+        self.assertEqual([r['id'] for r in rows], [i['id'] for i in items])
+        self.assertEqual([r['status'] for r in rows], ['match', 'digest_mismatch', 'match',
+                         'match', 'missing', 'digest_mismatch', 'size_mismatch'])
+        self.assertEqual([c.args[0].name for c in digest.call_args_list], ['abc', 'replaced', 'empty'])
+        self.assertEqual(items, saved)
+
+    def test_refusals_no_open_and_read_failures(self):
+        import mcp_fs_policy as fs
+        names = ['private', 'cloud', 'changing', 'bad', 'good']
+        for name in names:
+            (self.src / name).write_bytes(b'abc')
+        check, real_open = fs.check, Path.open
+        opened = []
+
+        def policy(path, **kwargs):
+            if path.name in ('private', 'cloud'):
+                raise fs.Denied('hydration_required' if path.name == 'cloud' else 'protected_path')
+            return check(path, **kwargs)
+
+        def record(path, *args, **kwargs):
+            if path.parent == self.src:
+                opened.append(path.name)
+                if path.name == 'bad':
+                    raise OSError('private detail')
+                if path.name == 'changing':
+                    with real_open(path, 'ab') as handle:
+                        handle.write(b'd')
+            return real_open(path, *args, **kwargs)
+
+        with fs.scope(), patch.object(fs, 'check', policy), patch.object(Path, 'open', record):
+            rows = intake.verify_files([self.expected(n) for n in names])['rows']
+        self.assertEqual(opened, ['changing', 'bad', 'good'])
+        self.assertEqual([r['status'] for r in rows], ['denied', 'online_only', 'changed_during_read',
+                                                       'read_error', 'match'])
+        self.assertNotIn('private detail', str(rows))
+
+    def test_resume_rechecks_root_policy_and_bytes(self):
+        (self.src / 'x').write_bytes(b'abc')
+        items = [self.expected('x'), self.expected('x', root='unknown', id='y'),
+                 self.expected(str(self.src / 'x')), self.expected('../x'), self.expected('x', id='z')]
+        first = intake.verify_files(items, limit=2)
+        self.assertEqual(first['next'], 2)
+        self.assertEqual([r['status'] for r in first['rows']], ['match', 'denied'])
+        (self.src / 'x').write_bytes(b'abd')
+        last = intake.verify_files(items, start=first['next'])
+        self.assertEqual(last['manifest'], first['manifest'])
+        self.assertIsNone(last['next'])
+        self.assertEqual([r['status'] for r in last['rows']], ['denied', 'denied', 'digest_mismatch'])
+        with self.assertRaisesRegex(intake.Rejected, 'duplicate_id'):
+            intake.verify_files(items * 2)

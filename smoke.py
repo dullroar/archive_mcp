@@ -1,5 +1,6 @@
 """MCP-16, MCP-17, MCP-20. Real client, process restart, private synthetic roots."""
 import asyncio
+import hashlib
 import json
 import sys
 import tempfile
@@ -39,12 +40,16 @@ async def main():
                     result = await client.call_tool(name, args)
                     assert not result.is_error, result.content
                     return result.structured_content
-                assert len(tools) == 10
+                assert len(tools) == 11
                 assert (await call('list_roots'))['input_roots'] == [str(src)]
                 assert (await call('capabilities'))['input_roots'] == ['fixture']
                 assert (await call('inspect_archive', item=items[0]))['entries'] == 2
                 assert (await call('inventory', root='fixture'))['rows'][0]['size'] == len(original)
                 assert (await call('inspect_manifest', items=items))['rows'][0]['status'] == 'ok'
+                expected = dict(items[0], expected_size=len(original),
+                                expected_sha256=hashlib.sha256(original).hexdigest())
+                verified = await call('verify_files', items=[expected, dict(expected, id='second')])
+                assert [r['status'] for r in verified['rows']] == ['match', 'match']
                 assert (await call('list_members', items=items, limit=1))['next'] == 1
                 assert (await call('compare_archives', items=items, loose=[]))['total'] == 0
                 if attempt == 0:
@@ -56,7 +61,7 @@ async def main():
                 if attempt:
                     assert (await call('verify_extraction', items=items, token=token))['verified'] == 2
         assert original == (src / 'a.zip').read_bytes()
-        print('10 archive tools, restart and readback passed')
+        print('11 archive tools, restart and readback passed')
 
 
 if __name__ == '__main__':
