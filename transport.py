@@ -12,7 +12,7 @@ _SYSTEM = set("""SYSTEMROOT SYSTEMDRIVE WINDIR COMSPEC PATHEXT PATH USERPROFILE
 HOMEDRIVE HOMEPATH TEMP TMP TMPDIR APPDATA LOCALAPPDATA HOME USER LANG LC_ALL
 WSL_INTEROP WSL_DISTRO_NAME MCP_WSL_WINDOWS_PYTHON""".split())
 _PREFIX = {'archive': 'ARCHIVE_', 'metadata': 'METADATA_', 'vips': 'VIPS_MCP_',
-           'gpx': 'GPX_MCP_', 'pandoc': 'PANDOC_MCP_', 'ffmpeg': 'FFMPEG_MCP_'}
+           'mbox': 'MBOX_MCP_', 'gpx': 'GPX_MCP_', 'pandoc': 'PANDOC_MCP_', 'ffmpeg': 'FFMPEG_MCP_'}
 
 
 def environment(name, common=None, additions=None):

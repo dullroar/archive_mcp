@@ -13,6 +13,9 @@ Windows Claude and Codex use local stdio. The client sets the working directory.
 | file_metadata | write_metadata | source | exact | Preview. Apply with the token to a new destination. Read back. |
 | file_metadata | copy_metadata | source | exact | Check the donor and preview before applying. |
 | file_metadata | apply_metadata_manifest | records | list | Up to 25 edits with preview. |
+| mbox | inspect_mbox | path | exact | Inspect one local mailbox a page at a time. Omit top_n to keep addresses private. |
+| mbox | export_metadata_csv | path | exact | Use a new private CSV per page. |
+| mbox | export_eml | path | exact | Use a source ID and byte offset from the CSV. Export one message to a new private file. |
 | gpx | inspect_gpx | paths | list-glob | Inspect first. Up to 200 files, wildcards in the filename only. |
 | gpx | validate_gpx | paths | list-glob | Check per-file results. Use absolute authorized paths. |
 | gpx | summarize_gpx | paths | list-glob | Request route or track data. |

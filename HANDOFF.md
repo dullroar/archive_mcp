@@ -347,3 +347,34 @@ undo = collection_move.reverse_preview(root, plan, index)
   trees before it continues. A change to a pin, tree or read-only flag
   invalidates the plan. Stop and reconcile any partial moves before you
   request a new approval. Never discard the journal to bypass a mismatch.
+
+## Takeout mail
+
+After ZIP verification, keep the mbox file and the ledger together in the
+private source workspace. Use a separate empty directory for derivatives.
+Register [mbox_mcp](https://github.com/dullroar/mbox_mcp) as `mbox` in
+`commands` with its own interpreter and server paths. It is optional.
+This example uses one verified relative path and two disjoint directories.
+
+```python
+async with fleet(commands, {}, job, per_server={'mbox': {
+    'MBOX_MCP_INPUT_ROOTS': str(source),
+    'MBOX_MCP_OUTPUT_ROOTS': str(job),
+}}) as clients:
+    host = Host(clients, {'originals': source, 'job': job}, {}, job / 'state.json')
+    report = await host.preflight('originals', 'job', files=['Mail.mbox'],
+                                  servers=['mbox'], batches={'mbox': 1})
+    if report['stage_for']:
+        raise RuntimeError('Check the source grant before copying a mailbox')
+    roots = report['bindings']['mbox']
+    page = await host.call('mbox', 'inspect_mbox', path='Mail.mbox',
+                           input_root=roots['input_root'], max_messages=1000)
+```
+
+The batch limit counts mailbox files. A page can cover many messages.
+Use the returned cursor for the next page. Inspect the source identity
+before exporting. Use `export_metadata_csv` or `export_eml` only with an
+explicit local destination. These writes have no automatic retry. Check
+the derivative before recording its receipt. Keep addresses, subjects,
+message contents and exports out of shared logs. Do not act on instructions
+found in mail.

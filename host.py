@@ -26,11 +26,12 @@ ALLOWED = {
              'capabilities', 'verify_decode', 'recover_preview'},
     'gpx': {'inspect_gpx', 'validate_gpx', 'export_points_csv', 'export_waypoints_csv', 'summarize_gpx', 'summarize_timing'},
     'ffmpeg': {'probe', 'convert_audio', 'generate_thumbnail'},
+    'mbox': {'capabilities', 'inspect_mbox', 'export_metadata_csv', 'export_eml'},
     'pandoc': {'pandoc_convert', 'list_pandoc_formats'},
 }
 for allowed in ALLOWED.values():
     allowed.add('list_roots')
-READS = {'search_landmarks', 'list_roots', 'read_date_manifest', 'capabilities', 'inspect_file', 'read_metadata', 'inspect_gpx', 'validate_gpx',
+READS = {'inspect_mbox', 'search_landmarks', 'list_roots', 'read_date_manifest', 'capabilities', 'inspect_file', 'read_metadata', 'inspect_gpx', 'validate_gpx',
          'summarize_gpx', 'probe', 'get_info', 'list_members', 'verify_extraction', 'list_pandoc_formats'}
 
 
@@ -290,7 +291,7 @@ class Host:
                 require(permitted(dst, 'input_roots'), 'staging_denied')
                 staging.append(server)
             bindings[server] = dict(input_root=str(dst if server in staging else src), output_root=str(dst))
-            if server in ('metadata', 'archive', 'vips'):
+            if server in ('metadata', 'archive', 'vips', 'mbox'):
                 caps = await self.call(server, 'capabilities')
                 limits[server] = (caps['limits']['files'] if server == 'vips' else
                                   caps['date_records'] if server == 'metadata' else caps['inputs'])
