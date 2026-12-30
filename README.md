@@ -39,7 +39,7 @@ For a restricted deployment, register one stdio server named archive. This Windo
 }
 ```
 
-Restart the server process and refresh tool discovery. Expect capabilities version 0.3.0 and eleven tools. To roll back, remove only that new registration and restart. Leave sources and derivatives in place.
+Restart the server process and refresh tool discovery. Expect capabilities version 0.3.0 and twelve tools. To roll back, remove only that new registration and restart. Leave sources and derivatives in place.
 
 ## Build a local trip archive
 
@@ -128,6 +128,12 @@ Set `limit` to 1 through 300 (default 300). Pass `next` as `start` with
 the same items and roots until `next` is null. Check that `manifest`
 stays the same. Each call reads fresh evidence. Restart if the tree
 changes. Online-only files stay unopened by default.
+
+## Review a saved Blogger page
+
+Use [index_blogger_page](HANDOFF.md#review-individual-blogger-posts) for
+a local article index. Compare selected posts by permalink, text and media.
+The tool returns review evidence. It leaves the HTML and decisions intact.
 
 ## Limits
 

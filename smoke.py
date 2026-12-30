@@ -10,6 +10,7 @@ from pathlib import Path
 from mcp import ClientSession, StdioServerParameters
 from mcp.client.stdio import stdio_client
 
+from host import Host
 from test_zip import package
 
 
@@ -33,6 +34,9 @@ async def main():
         env = {'ARCHIVE_INPUT_ROOTS': json.dumps({'fixture': str(src)}), 'ARCHIVE_OUTPUT_ROOT': str(dest)}
         original = package([('a', b'x'), ('a', b'y')])
         (src / 'a.zip').write_bytes(original)
+        (src / 'month.html').write_text(
+            '<article><h3 class="post-title"><a href="https://example.org/a">A</a></h3>'
+            '<div class="post-body">One</div></article>', encoding='utf-8')
         items = [{'id': 'first', 'root': 'fixture', 'path': 'a.zip'}]
         for attempt in range(2):
             async with connect('archive', Path(__file__).resolve().parent, env, base) as (client, tools, info):
@@ -40,16 +44,22 @@ async def main():
                     result = await client.call_tool(name, args)
                     assert not result.is_error, result.content
                     return result.structured_content
-                assert len(tools) == 11
+                assert len(tools) == 12
                 assert (await call('list_roots'))['input_roots'] == [str(src)]
                 assert (await call('capabilities'))['input_roots'] == ['fixture']
                 assert (await call('inspect_archive', item=items[0]))['entries'] == 2
                 assert (await call('inventory', root='fixture'))['rows'][0]['size'] == len(original)
                 assert (await call('inspect_manifest', items=items))['rows'][0]['status'] == 'ok'
+                host = Host({'archive': (client, tools, info)}, {'fixture': src}, {}, dest / 'state.json')
                 expected = dict(items[0], expected_size=len(original),
                                 expected_sha256=hashlib.sha256(original).hexdigest())
-                verified = await call('verify_files', items=[expected, dict(expected, id='second')])
+                verified = await host.call('archive', 'verify_files', items=[expected, dict(expected, id='second')])
                 assert [r['status'] for r in verified['rows']] == ['match', 'match']
+                page = dict(items[0], path='month.html')
+                index = await call('index_blogger_page', item=page)
+                anchor = {k: index['rows'][0][k] for k in ('permalink', 'body_fingerprint', 'media_fingerprint')}
+                check = await host.call('archive', 'index_blogger_page', item=page, anchors=[dict(anchor, id='post')])
+                assert check['comparisons'][0]['status'] == 'match'
                 assert (await call('list_members', items=items, limit=1))['next'] == 1
                 assert (await call('compare_archives', items=items, loose=[]))['total'] == 0
                 if attempt == 0:
@@ -61,7 +71,7 @@ async def main():
                 if attempt:
                     assert (await call('verify_extraction', items=items, token=token))['verified'] == 2
         assert original == (src / 'a.zip').read_bytes()
-        print('11 archive tools, restart and readback passed')
+        print('12 archive tools, restart and readback passed')
 
 
 if __name__ == '__main__':
