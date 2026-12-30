@@ -39,7 +39,7 @@ For a restricted deployment, register one stdio server named archive. This Windo
 }
 ```
 
-Restart the server process and refresh tool discovery. Expect capabilities version 0.3.0 and twelve tools. To roll back, remove only that new registration and restart. Leave sources and derivatives in place.
+Restart the server process and refresh tool discovery. Expect capabilities version 0.5.0 and thirteen tools. To roll back, remove only that new registration and restart. Leave sources and derivatives in place.
 
 ## Build a local trip archive
 
@@ -137,7 +137,7 @@ The tool returns review evidence. It leaves the HTML and decisions intact.
 
 ## Limits
 
-- Single-volume stored and deflated ZIP and ZIP64. The reader uses CPython's private end-record parser. No encrypted, split-volume or self-extracting support. Other formats, archive writing and metadata edits are unavailable. Package members stay opaque. Nested route containers need a .zip name. No full archive payloads are returned.
+- Single-volume stored and deflated ZIP and ZIP64. The reader uses CPython's private end-record parser. No encrypted, split-volume or self-extracting support. Use create_zip for new archives. In-place edits are unavailable. Package members stay opaque. Nested route containers need a .zip or .kmz name. No full archive payloads are returned.
 - Metadata in the ledger includes DOS timestamp fields and Unix modes. No executable permissions or original timestamps are applied. Project trees with overlong paths use a compact group with hashed filenames. The ledger preserves original hierarchy. Case and normalization collisions keep separate identities.
 - Use stable trusted root directories with no concurrent writers. Path checks reject links and junctions but do not provide an OS sandbox against hostile directory swaps. A process kill can leave an unlinked-from-the-ledger staging file. Review scratch locally. No automatic cleanup of unknown files.
 - Synchronous calls rescan inputs on each page or resume. Root walks allow 10,000 entries, depths through 64. No background tasks. Large selections may reach the result cap or client deadline. The server does not guarantee delivery of arbitrarily large duplicate groups. No backup-scale or live collection trials.
@@ -168,6 +168,20 @@ writers. These checks do not isolate the process from other local programs.
 
 The versioned policy ships as `mcp_fs_policy.py` and `mcp_windows.py` with a shared
 conformance suite. Keep these files identical across the six repositories.
+
+## Create a ZIP
+
+Call `create_zip` with a new ZIP filename in `destination` and a list of
+`items`. Each item has an ID, an authorized source path, an optional root
+alias and a relative member name. For example, use this preview request.
+
+```json
+{"items":[{"id":"track","path":"trip.gpx","member":"maps/trip.gpx"}],"destination":"trip.zip"}
+```
+
+Review the selection. Repeat with the returned `token`. The tool rechecks
+the exact inputs and verifies the staged members before publication.
+Keep the source. This is a content package. It does not copy file metadata.
 
 ## Local host adapters
 

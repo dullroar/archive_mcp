@@ -224,21 +224,26 @@ def _drive_info(ctx):
     if "drives" not in ctx:
         try:
             ctx["drives"], ctx["folders"] = _windows(ctx)
+            if not ctx["drives"]:
+                ctx["drive_error"] = "volume_inventory_empty"
         except (Denied, OSError, ValueError):
             ctx["drives"], ctx["folders"] = {}, {}
+            ctx["drive_error"] = "volume_inventory_unavailable"
     return ctx["drives"]
 
 
 def _local(path, ctx):
     if os.name == "nt":
         if path.drive[0].upper() not in _drive_info(ctx):
-            raise Denied()
+            raise Denied(ctx.get("drive_error", "path_denied"))
         return path
     mounts = ctx["mounts"]
     mount = _select(path, mounts)
     if mount:
         rec = mounts[mount]
         drive = _drvfs(rec)
+        if drive and not _drive_info(ctx):
+            raise Denied(ctx.get("drive_error", "path_denied"))
         if drive and drive in _drive_info(ctx):
             return PureWindowsPath(drive + ":/", *path.relative_to(mount).parts)
         if rec[0] not in _LOCAL or (rec[2] != "/" and rec[2] != str(mount) and rec[0] != "btrfs" and mount not in ctx.get("binds", ())):
@@ -408,7 +413,8 @@ def _bases(ctx, roots):
 @_operation
 def list_roots(ctx, inputs=None, outputs=None):
     """List the local directories available for this request. Refresh after mounting."""
-    return dict(policy=VERSION, input_roots=list(map(str, _bases(ctx, inputs))),
+    return dict(policy=VERSION, **({"diagnostic": ctx["drive_error"]} if "drive_error" in ctx else {}),
+                input_roots=list(map(str, _bases(ctx, inputs))),
                 output_roots=list(map(str, _bases(ctx, outputs))),
                 removable=[str(p) for p in ctx["external"] if p in _bases(ctx, inputs) + _bases(ctx, outputs)])
 
@@ -442,7 +448,7 @@ def locate(ctx, raw, *, output=False, roots=None, glob=False, discover=False):
     path = _path(raw, default)
     base = _select(path, bases)
     if base is None:
-        raise Denied()
+        raise Denied(ctx.get("drive_error", "path_denied"))
     _safe_name(path)
     if glob and any(c in path.name for c in "*?"):
         path_to_check = path.parent
