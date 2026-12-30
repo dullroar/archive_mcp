@@ -41,6 +41,34 @@ For a restricted deployment, register one stdio server named archive. This Windo
 
 Restart the server process and refresh tool discovery. Expect capabilities version 0.2.0 and ten tools. To roll back, remove only that new registration and restart. Leave sources and derivatives in place.
 
+## Build a local trip archive
+
+Start with local copies of OneDrive files, a DOCX export from Google Docs
+and a Google Takeout ZIP of Google Photos. The servers work on local files.
+They do not sign in to cloud accounts or sync them.
+
+Register the servers you need as separate stdio entries in one MCP host.
+Use each project's setup instructions. The host calls the tools in sequence
+and passes file paths between them. Keep originals, extracted files and
+derivatives in separate directories. Check each server's permitted roots with
+`list_roots` where available. For example, the ZIP output directory must be
+within the photo server's input roots for it to read extracted photos.
+
+| Server | Role in the archive |
+| --- | --- |
+| `archive_mcp` (this server) | Review a ZIP extraction plan, then extract and verify the selected files. |
+| [metadata_mcp](https://github.com/dullroar/metadata_mcp) | Inspect files and compare selected metadata before and after conversion. |
+| [pandoc_mcp](https://github.com/dullroar/pandoc_mcp) | Convert a travel journal from DOCX to Markdown. |
+| [vips_mcp](https://github.com/dullroar/vips_mcp) | Make photo thumbnails and check their dimensions and orientation. |
+| [ffmpeg_mcp](https://github.com/dullroar/ffmpeg_mcp) | Probe video and audio files and make viewing or listening copies. |
+| [gpx_mcp](https://github.com/dullroar/gpx_mcp) | Validate GPX tracks and summarize distances and times. |
+| [mbox_mcp](https://github.com/dullroar/mbox_mcp) | Inspect a limited set of messages from a Takeout mailbox and export selected mail locally. |
+
+For a Takeout ZIP, use the [intake steps](#intake) below. Keep the ZIP and
+`ledger.jsonl`. Pass only verified paths to the next server. For example,
+ask `vips` to make a thumbnail from an extracted photo. Check its dimensions
+with `get_info` and use `metadata` to check the fields you need to preserve.
+
 ## Intake
 
 1. Call `capabilities`. Use `inventory` on a stable directory. Pass `next` as
