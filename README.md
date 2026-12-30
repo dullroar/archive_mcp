@@ -39,7 +39,7 @@ For a restricted deployment, register one stdio server named archive. This Windo
 }
 ```
 
-Restart the server process and refresh tool discovery. Expect capabilities version 0.4.0 and eleven tools. To roll back, remove only that new registration and restart. Leave sources and derivatives in place.
+Restart the server process and refresh tool discovery. Expect capabilities version 0.5.0 and thirteen tools. To roll back, remove only that new registration and restart. Leave sources and derivatives in place.
 
 ## Build a local trip archive
 
@@ -106,6 +106,34 @@ It shows how to add the optional `mbox` client to this repository's Python host.
    while the status is `paused`. When it is `verified`, call
    `verify_extraction` and keep `ledger.jsonl` with the output. Do not
    retire a source on this evidence alone.
+
+## Verify loose files against a review manifest
+
+Call `verify_files` with up to 10,000 ordered items. For example, this
+item checks a three-byte file that contains `abc`.
+
+```json
+{"items":[{"id":"post-a","root":"intake","path":"pages/month.html",
+"expected_size":3,"expected_sha256":"ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"}]}
+```
+
+Use unique opaque IDs, root-relative paths and lowercase SHA-256 hex.
+The tool checks policy for each row. It reads each stable path at most
+once per call. It skips hashing for a size mismatch. Each row has an ID
+and a status. Check for `match`, `size_mismatch`, `digest_mismatch`,
+`changed_during_read`, `missing`, `denied`, `online_only` or `read_error`.
+Only `match` confirms the expected bytes. The tool leaves the ledger intact.
+
+Set `limit` to 1 through 300 (default 300). Pass `next` as `start` with
+the same items and roots until `next` is null. Check that `manifest`
+stays the same. Each call reads fresh evidence. Restart if the tree
+changes. Online-only files stay unopened by default.
+
+## Review a saved Blogger page
+
+Use [index_blogger_page](HANDOFF.md#review-individual-blogger-posts) for
+a local article index. Compare selected posts by permalink, text and media.
+The tool returns review evidence. It leaves the HTML and decisions intact.
 
 ## Limits
 

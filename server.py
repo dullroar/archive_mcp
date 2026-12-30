@@ -11,12 +11,13 @@ from pydantic import BaseModel, ConfigDict, Field
 
 import mcp_fs_policy as fs
 import archives
+import blogger
 import packing
 import extraction
 import intake
 
 mcp = MCPServer('archive', version=package_version('mcp'), log_level='WARNING')
-VERSION = '0.4.0'
+VERSION = '0.5.0'
 Identifier = Annotated[str, Field(min_length=1, max_length=128)]
 Name = Annotated[str, Field(min_length=1, max_length=2048)]
 Token = Annotated[str, Field(pattern='^[a-f0-9]{64}$')]
@@ -29,6 +30,19 @@ class Input(BaseModel):
     id: Identifier
     root: Identifier = 'default'
     path: Name
+
+
+class ExpectedFile(Input):
+    expected_size: int = Field(ge=0, le=2**63 - 1)
+    expected_sha256: Token
+
+
+class ArticleAnchor(BaseModel):
+    model_config = ConfigDict(extra='forbid', strict=True)
+    id: Identifier
+    permalink: Name | None
+    body_fingerprint: str = Field(pattern='^text-v1:[a-f0-9]{64}$')
+    media_fingerprint: str = Field(pattern='^media-v1:[a-f0-9]{64}$')
 
 
 class PackInput(Input):
@@ -86,7 +100,8 @@ def capabilities() -> dict[str, Any]:
             'input_roots': sorted(intake.roots()), 'output_roots': ['derivatives'] if intake.output() else [],
             'paths': 'absolute or root-relative, no globs', 'page': intake.PAGE,
             'inputs': intake.MAX_INPUTS, 'parts': extraction.MAX_PARTS,
-            'inventory_depth': intake.MAX_DEPTH, 'max_entries': archives.MAX_ENTRIES,
+            'verify_page': intake.VERIFY_PAGE, 'blogger_bytes': blogger.MAX_HTML,
+            'blogger_posts': blogger.MAX_POSTS, 'inventory_depth': intake.MAX_DEPTH, 'max_entries': archives.MAX_ENTRIES,
             'expanded_bytes': archives.MAX_EXPANDED, 'nested_bytes': archives.MAX_NESTED,
             'nesting': archives.MAX_NESTING, 'formats': ['ZIP', 'ZIP64'],
             'create': 'create_zip', 'methods': ['store', 'deflate'], 'volumes': 'independent parts only',
@@ -115,6 +130,24 @@ def inspect_manifest(items: Annotated[list[Input], Field(max_length=intake.MAX_I
                      previous: dict[Identifier, Token] | None = None) -> dict[str, Any]:
     """Page exact source IDs with per-item status. Pass prior revisions to flag changes."""
     return intake.manifest(records(items), start, previous, hashes)
+
+
+@guarded
+def verify_files(items: Annotated[list[ExpectedFile], Field(max_length=intake.MAX_INPUTS)],
+                 start: Offset = 0,
+                 limit: Annotated[int, Field(ge=1, le=intake.VERIFY_PAGE)] = intake.VERIFY_PAGE) -> dict[str, Any]:
+    """Compare root-relative loose files to expected sizes and SHA-256. Resume with next as start."""
+    return intake.verify_files(records(items), start, limit)
+
+
+@guarded
+def index_blogger_page(item: Input, anchors: Annotated[list[ArticleAnchor], Field(max_length=100)] | None = None,
+                       start: Offset = 0, limit: Count = 50) -> dict[str, Any]:
+    """Index one local UTF-8 Blogger page. Compare optional article anchors against the whole page."""
+    result = blogger.index_page(item.model_dump())
+    rows = result.pop('rows')
+    return {**result, **page(rows, start, limit),
+            'comparisons': blogger.reconcile(records(anchors or []), rows)}
 
 
 @guarded

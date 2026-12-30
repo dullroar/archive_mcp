@@ -10,6 +10,7 @@ from itertools import islice
 from pathlib import Path
 
 PAGE = 200
+VERIFY_PAGE = 300
 MAX_INPUTS = 10000
 MAX_DEPTH = 64
 MAX_BYTES = 64 * 1024**3
@@ -114,6 +115,24 @@ def source(item):
     return selection(item.get('root', 'default'), item['path'])[1]
 
 
+def relative_source(item):
+    name = Path(item['path'])
+    require(not name.anchor and name.parts and name.parts[0] != '~', 'unsafe_path')
+    return source(item)
+
+
+def read_status(exc):
+    if isinstance(exc, fs.Denied) and exc.code == 'hydration_required':
+        return 'online_only'
+    if isinstance(exc, FileNotFoundError):
+        return 'missing'
+    if isinstance(exc, Rejected) and str(exc) == 'changed':
+        return 'changed_during_read'
+    if isinstance(exc, (fs.Denied, PermissionError, Rejected)):
+        return 'denied'
+    return 'read_error'
+
+
 def revision(path):
     info = plain(path)
     return (info.st_dev, info.st_ino, info.st_size, info.st_mtime_ns, info.st_ctime_ns)
@@ -155,6 +174,42 @@ def manifest(items, start=0, previous=None, hashes=False):
         except (OSError, ValueError) as exc:
             row['status'] = error(exc)
         rows.append(row)
+    end = start + len(rows)
+    return {'rows': rows, 'next': end if end < len(items) else None, 'manifest': identity(items)}
+
+
+def verify_files(items, start=0, limit=VERIFY_PAGE):
+    """Authorize each occurrence. Share byte evidence only within this request."""
+    require(len(items) <= MAX_INPUTS and 0 <= start <= len(items)
+            and 1 <= limit <= VERIFY_PAGE, 'selection_limit')
+    require(len({i['id'] for i in items}) == len(items), 'duplicate_id')
+    rows, evidence = [], {}
+    for item in items[start:start + limit]:
+        row = {'id': item['id']}
+        rows.append(row)
+        try:
+            path = relative_source(item)
+            version = revision(path)
+            require(path.is_file(), 'not_file')
+            row['size'] = version[2]
+            if version[2] != item['expected_size']:
+                row['status'] = 'size_mismatch'
+                continue
+            key = (str(path), version)
+            if key not in evidence:
+                try:
+                    actual = digest(path)
+                    require(revision(path) == version, 'changed')
+                    evidence[key] = {'sha256': actual}
+                except FileNotFoundError:
+                    evidence[key] = {'status': 'changed_during_read'}
+                except (ValueError, OSError) as exc:
+                    evidence[key] = {'status': read_status(exc)}
+            row.update(evidence[key])
+            if 'sha256' in row:
+                row['status'] = 'match' if row['sha256'] == item['expected_sha256'] else 'digest_mismatch'
+        except (ValueError, OSError) as exc:
+            row['status'] = read_status(exc)
     end = start + len(rows)
     return {'rows': rows, 'next': end if end < len(items) else None, 'manifest': identity(items)}
 

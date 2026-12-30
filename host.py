@@ -20,7 +20,7 @@ from transport import environment, process_streams, StartupError
 from intake import Rejected, digest, identity, locate, plain, require
 
 ALLOWED = {
-    'archive': {'capabilities', 'list_members', 'plan_extraction', 'extract', 'verify_extraction'},
+    'archive': {'capabilities', 'list_members', 'plan_extraction', 'extract', 'verify_files', 'index_blogger_page', 'verify_extraction'},
     'metadata': {'capabilities', 'inspect_file', 'read_metadata', 'read_date_manifest', 'search_landmarks'},
     'vips': {'review_images', 'crop_image', 'preflight_publish', 'get_info', 'thumbnail', 'create_contact_sheet', 'compose_overlay', 'image_histogram',
              'capabilities', 'verify_decode', 'recover_preview'},
@@ -41,7 +41,7 @@ for allowed in ALLOWED.values():
     allowed.add('list_roots')
 READS = {'inspect_eml', 'query_sqlite', 'audit_metadata', 'inspect_container', 'read_document_attributes',
          'compare_metadata', 'inventory', 'inspect_manifest', 'inspect_archive', 'inspect_mbox', 'search_landmarks', 'list_roots', 'read_date_manifest', 'capabilities', 'inspect_file', 'read_metadata', 'inspect_gpx', 'validate_gpx',
-         'summarize_gpx', 'probe', 'get_info', 'list_members', 'verify_extraction', 'list_pandoc_formats'}
+         'summarize_gpx', 'probe', 'get_info', 'list_members', 'verify_files', 'index_blogger_page', 'verify_extraction', 'list_pandoc_formats'}
 
 
 class Record(BaseModel):
