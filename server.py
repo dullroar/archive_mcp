@@ -1,4 +1,4 @@
-"""Local ZIP intake over stdio. No retirement or mutations of input archives."""
+"""Local archive intake over stdio. No retirement or mutations of input archives."""
 import functools
 import json
 import sys
@@ -12,12 +12,13 @@ from pydantic import BaseModel, ConfigDict, Field
 import mcp_fs_policy as fs
 import archives
 import blogger
+import conversion
 import packing
 import extraction
 import intake
 
 mcp = MCPServer('archive', version=package_version('mcp'), log_level='WARNING')
-VERSION = '0.5.0'
+VERSION = '0.6.0'
 Identifier = Annotated[str, Field(min_length=1, max_length=128)]
 Name = Annotated[str, Field(min_length=1, max_length=2048)]
 Token = Annotated[str, Field(pattern='^[a-f0-9]{64}$')]
@@ -87,8 +88,9 @@ def page(rows, start, limit):
 
 @guarded
 def capabilities() -> dict[str, Any]:
-    """Discover ZIP creation, verified extraction and handoffs to media, mail, GPX, Pandoc and metadata."""
-    return {'handoffs': {
+    """Discover multi-format archive conversion, ZIP creation, verified extraction and handoffs to media, mail, GPX, Pandoc and metadata."""
+    return {'conversion': conversion.formats(), 'handoffs': {
+                'archives': 'list_archive_formats -> convert_archive -> verified output path or folder',
                 'ZIP/KMZ': 'plan_extraction -> extract -> verify_extraction -> gpx.write_gpx for KML',
                 'mbox': 'mbox.inspect_mbox -> export_eml -> inspect_eml -> export_attachment',
                 'video': 'ffmpeg.probe -> generate_thumbnail -> vips.get_info',
@@ -106,7 +108,27 @@ def capabilities() -> dict[str, Any]:
             'nesting': archives.MAX_NESTING, 'formats': ['ZIP', 'ZIP64'],
             'create': 'create_zip', 'methods': ['store', 'deflate'], 'volumes': 'independent parts only',
             'read_fields': ['name', 'index', 'timestamp', 'unix_mode', 'size', 'crc32', 'compressed'],
-            'unsupported': ['true split volumes', 'encryption', 'in-place edit', 'retire', 'other formats']}
+            'unsupported': ['true split volumes', 'encryption', 'in-place edit', 'retire']}
+
+
+@guarded
+def list_archive_formats() -> dict[str, Any]:
+    """Discover readable and writable containers and compression layers for convert_archive."""
+    return conversion.formats()
+
+
+@guarded
+def convert_archive(item: Input, destination: Name, to: Annotated[str, Field(min_length=1, max_length=48)],
+                    token: Token | None = None, start: Offset = 0, limit: Count = 100) -> dict[str, Any]:
+    """Convert ZIP, tar, 7z, cpio or compressed streams to a folder or another archive.
+    Use to=folder, zip, 7z, tar.gz, tar.bz2, tar.xz, tar.zst or see list_archive_formats.
+    Preview without token. Review pages with start=next. Repeat with token and start=0 to publish once.
+    Supply a new destination name. Preserve bytes and paths. Discard archive metadata.
+    Use plan_extraction for resumable ZIP work. Pass verified output paths to peer tools."""
+    intake.require(token is None or start == 0, 'apply_from_start')
+    result = conversion.convert(item.model_dump(), destination, to, token)
+    rows = result.pop('rows')
+    return {**result, **page(rows, start, limit)}
 
 
 @guarded

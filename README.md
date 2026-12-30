@@ -1,6 +1,6 @@
 # archive_mcp
 
-This local MCP server inspects ZIP and ZIP64 files over stdio. It plans extraction,
+This local MCP server converts archives and inspects ZIP and ZIP64 files over stdio. It plans extraction,
 writes derivatives and verifies the files and ledger after a restart. The ZIP
 tools cover MCP-04 through MCP-07 and MCP-16 through MCP-20. The separate
 [host adapters](HANDOFF.md) support review and approved moves.
@@ -39,7 +39,7 @@ For a restricted deployment, register one stdio server named archive. This Windo
 }
 ```
 
-Restart the server process and refresh tool discovery. Expect capabilities version 0.5.0 and thirteen tools. To roll back, remove only that new registration and restart. Leave sources and derivatives in place.
+Restart the server process and refresh tool discovery. Expect capabilities version 0.6.0 and fifteen tools. To roll back, remove only that new registration and restart. Leave sources and derivatives in place.
 
 ## Build a local trip archive
 
@@ -168,6 +168,45 @@ writers. These checks do not isolate the process from other local programs.
 
 The versioned policy ships as `mcp_fs_policy.py` and `mcp_windows.py` with a shared
 conformance suite. Keep these files identical across the six repositories.
+
+## Convert archives and extract folders
+
+Call `list_archive_formats` for the installed readers, writers and compression
+layers. The ZIP workflow above still provides selection, ledgers and resume.
+For other containers or a full conversion, use `convert_archive`.
+
+1. Choose disjoint roots with `list_roots`. Preview a conversion using a new
+   output name. For example, convert a compressed tar file to 7z.
+
+   ```json
+   {"item":{"id":"trip","root":"intake","path":"trip.tar.bz2"},"destination":"trip.7z","to":"7z"}
+   ```
+
+2. Follow `next` as `start`. Review member names, sizes, hashes and the loss
+   policy. Repeat the call with the same inputs, the approved `token` and
+   `start=0`. The server checks every staged file or reopens the new archive
+   and compares the complete manifest before publication.
+3. To unpack instead, use `"to":"folder"` and a new folder name. Pass the
+   verified output and relative member name to a peer such as
+   `ffmpeg.probe` or `gpx.inspect_gpx` under its permitted input root.
+
+Use ZIP, tar, 7z or cpio with up to three compression layers. Examples
+include `tar.gz`, `tar.bz2`, `tar.xz`, `tar.zst` and `zip.gz.bz2`. The last
+layer is outermost. A bare `gz`, `bz2`, `xz` or `zst` output takes one
+regular file. Its new stem supplies the uncompressed name. Nested member
+archives stay intact. RAR, RAR5 and CAB are input only when available.
+Check discovery for native support. A reader can reject individual methods.
+Use a current system libarchive on Linux or the system archiveint DLL on
+recent Windows. Set LIBARCHIVE to a trusted absolute library path for a
+different installation. Python 3.12 and 3.13 use the Zstandard backport.
+
+Keep originals. This operation preserves regular file bytes, names and empty
+folders. It discards permissions, timestamps, ownership and archive comments.
+It rejects links, devices, encrypted entries, split volumes, unsafe names and
+case collisions. ZIP entries must use store or deflate. Allow private scratch
+space for compression layers, staged files, the output and verification.
+Preview can temporarily decompress layers. Each call reads the entire input.
+Use a stable private workspace. Do not use this as a backup replacement.
 
 ## Create a ZIP
 

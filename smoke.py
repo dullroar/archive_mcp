@@ -37,6 +37,7 @@ async def main():
         (src / 'month.html').write_text(
             '<article><h3 class="post-title"><a href="https://example.org/a">A</a></h3>'
             '<div class="post-body">One</div></article>', encoding='utf-8')
+        (src / 'single.zip').write_bytes(package([('file', b'one')]))
         items = [{'id': 'first', 'root': 'fixture', 'path': 'a.zip'}]
         for attempt in range(2):
             async with connect('archive', Path(__file__).resolve().parent, env, base) as (client, tools, info):
@@ -44,8 +45,14 @@ async def main():
                     result = await client.call_tool(name, args)
                     assert not result.is_error, result.content
                     return result.structured_content
-                assert len(tools) == 13 and 'create_zip' in tools
+                assert len(tools) == 15 and 'create_zip' in tools
                 if not attempt:
+                    formats = await call('list_archive_formats')
+                    assert '7z' in formats['write'], formats
+                    args = dict(item=dict(items[0], path='single.zip'), destination='out.tar.bz2', to='tar.bz2')
+                    draft = await call('convert_archive', **args)
+                    converted = await call('convert_archive', **args, token=draft['token'])
+                    assert converted['status'] == 'verified', converted
                     args = dict(items=[dict(items[0], member='nested/a.zip')], destination='new.zip')
                     draft = await call('create_zip', **args)
                     packed = await call('create_zip', **args, token=draft['token'])
@@ -76,7 +83,7 @@ async def main():
                 if attempt:
                     assert (await call('verify_extraction', items=items, token=token))['verified'] == 2
         assert original == (src / 'a.zip').read_bytes()
-        print('13 archive tools, restart and readback passed')
+        print('15 archive tools, restart and readback passed')
 
 
 if __name__ == '__main__':
