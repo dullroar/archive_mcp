@@ -95,6 +95,7 @@ def capabilities() -> dict[str, Any]:
             'inventory': 'list_members with inventory_digest on continuation. Check complete and content_verified.',
             'conversion': conversion.formats(), 'handoffs': {
                 'large ZIP': 'cache_extraction_plan -> run_extraction_job (apply, progress, verify)',
+                'album spaces': 'Select only affected IDs. Set recover_album_spaces on plan_extraction, extract and verify_extraction.',
                 'archives': 'list_archive_formats -> convert_archive -> verified output path or folder',
                 'ZIP/KMZ': 'plan_extraction -> extract -> verify_extraction -> gpx.write_gpx for KML',
                 'mbox': 'mbox.inspect_mbox -> export_eml -> inspect_eml -> export_attachment',
@@ -244,25 +245,29 @@ def run_extraction_job(items: Sources, plan_id: Token, token: Token, action: Lit
 
 @guarded
 def plan_extraction(items: Sources, routes: bool = False, selected: Selection | None = None,
-                    start: Offset = 0, limit: Count = 50) -> dict[str, Any]:
-    """Hash streams without writing. Inspect all pages before passing the token to extract."""
-    plan = extraction.build(records(items), routes, selected)
+                    start: Offset = 0, limit: Count = 50, recover_album_spaces: bool = False) -> dict[str, Any]:
+    """Hash without writing. Review all pages before extract. To recover only selected
+    IDs below a Takeout Google Photos album ending in a space, set recover_album_spaces.
+    Use one ZIP. The server writes only ID-based .bin names in this mode."""
+    plan = extraction.build(records(items), routes, selected, recover_album_spaces=recover_album_spaces)
     rows = plan.pop('rows')
     return {**plan, **page(rows, start, limit)}
 
 
 @guarded
 def extract(items: Sources, token: Token, routes: bool = False, selected: Selection | None = None,
-            limit: Count = 100) -> dict[str, Any]:
-    """Apply a matching plan. Repeat with identical arguments to resume until verified."""
-    return extraction.apply(records(items), token, routes, selected, limit=limit)
+            limit: Count = 100, recover_album_spaces: bool = False) -> dict[str, Any]:
+    """Apply the preview with the same selection, roots and recovery flag. Repeat to resume."""
+    return extraction.apply(records(items), token, routes, selected, limit=limit,
+                            recover_album_spaces=recover_album_spaces)
 
 
 @guarded
 def verify_extraction(items: Sources, token: Token, routes: bool = False,
-                      selected: Selection | None = None) -> dict[str, Any]:
-    """Reopen sources and verify every derivative and ledger. Never repair or retire."""
-    return extraction.apply(records(items), token, routes, selected, verify=True)
+                      selected: Selection | None = None, recover_album_spaces: bool = False) -> dict[str, Any]:
+    """Reopen and verify with the original selection, roots and recovery flag. Never repair or retire."""
+    return extraction.apply(records(items), token, routes, selected, verify=True,
+                            recover_album_spaces=recover_album_spaces)
 
 
 if __name__ == '__main__':

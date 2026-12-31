@@ -54,12 +54,16 @@ def destinations(rows):
         row['destination'] = '/'.join(mapped)
 
 
-def build(items, routes=False, selected=None, *, hashes=None):
+def build(items, routes=False, selected=None, *, hashes=None, recover_album_spaces=False):
     require(0 < len(items) <= MAX_PARTS and len({i['id'] for i in items}) == len(items), 'selection')
+    if recover_album_spaces:
+        require(len(items) == 1 and selected and not routes, 'selection')
+    album_ids = frozenset(selected) if recover_album_spaces else frozenset()
     budget = {'entries': archives.MAX_ENTRIES, 'bytes': archives.MAX_EXPANDED}
     rows, sources = [], []
     for item in items:
-        result = archives.visit(item, 'routes' if routes else 'hash', deep=routes, budget=budget)
+        result = archives.visit(item, 'routes' if routes else 'hash', deep=routes, budget=budget,
+                                album_ids=album_ids)
         sources.append([item, result['sha256']])
         if hashes is not None:
             hashes[item['id']] = result['sha256']
@@ -68,7 +72,13 @@ def build(items, routes=False, selected=None, *, hashes=None):
         ids = set(selected)
         rows = [r for r in rows if r['id'] in ids]
         require(len(rows) == len(ids) == len(selected) > 0, 'selection')
-    destinations(rows)
+    if recover_album_spaces:
+        for row in rows:
+            if row['status'] == 'ok':
+                require(row.get('crc32_verified') and row.get('recovery_reason'), 'unverified_member')
+                row['destination'] = 'member-' + row['id'] + '.bin'
+    else:
+        destinations(rows)
     base = output()
     origins = [source(i) for i in items]
     tag = identity(['extract-v2', str(base), list(map(str, origins)), sources, rows])
@@ -128,12 +138,13 @@ def publish(parent, name, expected, writer):
         stage.unlink(missing_ok=True)
 
 
-def apply(items, token, routes=False, selected=None, verify=False, limit=None):
-    plan = build(items, routes, selected)
-    return _apply(items, plan, token, routes, verify, limit)
+def apply(items, token, routes=False, selected=None, verify=False, limit=None, *, recover_album_spaces=False):
+    plan = build(items, routes, selected, recover_album_spaces=recover_album_spaces)
+    album_ids = frozenset(selected) if recover_album_spaces else frozenset()
+    return _apply(items, plan, token, routes, verify, limit, album_ids=album_ids)
 
 
-def _apply(items, plan, token, routes, verify, limit, *, expected=None):
+def _apply(items, plan, token, routes, verify, limit, *, expected=None, album_ids=frozenset()):
     names = {}
     require(plan['token'] == token, 'plan_changed')
     require(not plan['rejected'], 'rejected_entries')
@@ -173,7 +184,8 @@ def _apply(items, plan, token, routes, verify, limit, *, expected=None):
         completed += 1
 
     for item in items:
-        result = archives.visit(item, 'routes' if routes else 'list', callback=handle, deep=routes)
+        result = archives.visit(item, 'routes' if routes else 'list', callback=handle, deep=routes,
+                                album_ids=album_ids)
         if expected is not None:
             require(result['sha256'] == expected[item['id']], 'source_changed')
     require(not wanted, 'source_changed')
