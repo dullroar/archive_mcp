@@ -17,6 +17,7 @@ See [verification stages and fixture commands](ROADMAP.md) for scope and deferre
 | Convert or unpack an archive | `archive.list_archive_formats` | [Preview and verify a derivative](#convert-archives-and-extract-folders) |
 | List 7z, TXZ and ZIP members | `archive.list_members` | [Page a read-only inventory](#page-a-read-only-inventory) |
 | Review a large ZIP | `archive.cache_extraction_plan` | [Review pages and resume a job](#page-large-zip-plans) |
+| Review Takeout photos | `archive.list_members` in albums mode | [Check bursts, renderings and keeper links](HANDOFF.md#photo-review-across-imports) |
 | Check loose copies | `archive.verify_files` | [Compare against a manifest](#verify-loose-files-against-a-review-manifest) |
 | Check a saved article | `archive.index_blogger_page` | [Compare page versions in the private host](HANDOFF.md#private-container-and-project-recovery) |
 
