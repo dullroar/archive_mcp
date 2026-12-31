@@ -12,6 +12,7 @@ from mcp.client.stdio import stdio_client
 
 from host import Host
 from test_zip import package
+from test_inventories import write_tar
 
 
 @asynccontextmanager
@@ -38,6 +39,7 @@ async def main():
             '<article><h3 class="post-title"><a href="https://example.org/a">A</a></h3>'
             '<div class="post-body">One</div></article>', encoding='utf-8')
         (src / 'single.zip').write_bytes(package([('file', b'one')]))
+        write_tar(src / 'test.txz', 3)
         items = [{'id': 'first', 'root': 'fixture', 'path': 'a.zip'}]
         for attempt in range(2):
             async with connect('archive', Path(__file__).resolve().parent, env, base) as (client, tools, info):
@@ -47,6 +49,14 @@ async def main():
                     return result.structured_content
                 assert len(tools) == 17 and 'create_zip' in tools
                 if not attempt:
+                    txz = dict(items[0], path='test.txz')
+                    header = await call('inspect_archive', item=txz)
+                    assert header['format'] == 'tar.xz' and header['complete'], header
+                    args = dict(items=[txz], limit=1, inventory_digest=header['inventory_digest'])
+                    first = await call('list_members', **args)
+                    second = await call('list_members', start=first['next'], **args)
+                    assert second['rows'][0]['ordinal'] == 1 and not second['content_verified']
+                    assert second == await call('list_members', start=first['next'], **args)
                     cached = await call('cache_extraction_plan', items=items)
                     progress = await call('run_extraction_job', items=items, plan_id=cached['plan_id'],
                                           token=cached['token'], action='progress')

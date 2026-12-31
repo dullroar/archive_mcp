@@ -17,9 +17,10 @@ import packing
 import extraction
 import intake
 import jobs
+import inventories
 
 mcp = MCPServer('archive', version=package_version('mcp'), log_level='WARNING')
-VERSION = '0.7.0'
+VERSION = '0.8.0'
 Identifier = Annotated[str, Field(min_length=1, max_length=128)]
 Name = Annotated[str, Field(min_length=1, max_length=2048)]
 Token = Annotated[str, Field(pattern='^[a-f0-9]{64}$')]
@@ -90,7 +91,9 @@ def page(rows, start, limit):
 @guarded
 def capabilities() -> dict[str, Any]:
     """Discover multi-format archive conversion, ZIP creation, verified extraction and handoffs to media, mail, GPX, Pandoc and metadata."""
-    return {'conversion': conversion.formats(), 'handoffs': {
+    return {'inventory_formats': ['zip', 'zip64', '7z', 'tar.xz'],
+            'inventory': 'list_members with inventory_digest on continuation. Check complete and content_verified.',
+            'conversion': conversion.formats(), 'handoffs': {
                 'large ZIP': 'cache_extraction_plan -> run_extraction_job (apply, progress, verify)',
                 'archives': 'list_archive_formats -> convert_archive -> verified output path or folder',
                 'ZIP/KMZ': 'plan_extraction -> extract -> verify_extraction -> gpx.write_gpx for KML',
@@ -176,17 +179,24 @@ def index_blogger_page(item: Input, anchors: Annotated[list[ArticleAnchor], Fiel
 
 @guarded
 def inspect_archive(item: Input) -> dict[str, Any]:
-    """Identify an independent ZIP by content and digest. Report counts only."""
-    result = archives.visit(item.model_dump())
-    rows = result.pop('rows')
-    return {**result, 'entries': len(rows), 'expanded': sum(r['size'] for r in rows),
-            'rejected': sum(r['status'] != 'ok' for r in rows)}
+    """Inspect ZIP, 7z or TXZ by content without extraction. Check completeness before matching."""
+    result = inventories.inventory([item.model_dump()])
+    return {**result['archives'][0], 'inventory_digest': result['inventory_digest']}
 
 
 @guarded
 def list_members(items: Sources, mode: Literal['list', 'hash', 'albums', 'routes'] = 'list',
-                 start: Offset = 0, limit: Count = 50) -> dict[str, Any]:
-    """Page independent ZIP parts. Use routes for nested GPX/KML only or albums for JSON evidence."""
+                 start: Annotated[int, Field(ge=0, le=inventories.MAX_ROWS)] = 0, limit: Count = 50,
+                 inventory_digest: Token | None = None) -> dict[str, Any]:
+    """Page ZIP, 7z and TXZ without extraction. Repeat the same items and mode with start=next and
+    inventory_digest to avoid rescanning. List reads names. Hash checks file bytes. Check complete,
+    content_verified and reasons. Albums and nested GPX/KML routes are ZIP-only. Never hydrate."""
+    intake.require(not fs.selection_options()['allow_hydration'], 'no_hydration')
+    if mode in ('list', 'hash'):
+        result = inventories.inventory(records(items), mode == 'hash', inventory_digest)
+        summary = {key: value for key, value in result.items() if key != 'rows'}
+        return {**summary, **page(result['rows'], start, limit)}
+    intake.require(inventory_digest is None, 'invalid_mode')
     budget = {'entries': archives.MAX_ENTRIES, 'bytes': archives.MAX_EXPANDED}
     rows, errors = [], []
     intake.require(len({i.id for i in items}) == len(items), 'duplicate_id')

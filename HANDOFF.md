@@ -490,3 +490,45 @@ workflows do not delete anything or update an intake rule.
 
 See `test_recovery.py` for the input records and a seven-path restore.
 Run `python perf_recovery.py` to pin and reload 78,190 synthetic occurrences.
+
+## Review project versions
+
+MCP-59 runs in the trusted host. It reads supplied data only. It gives
+a decision report and performs no file operations. Keep the original
+decision history, reference inventory and complete candidate inventory.
+
+1. Use `list_members` in `hash` mode. Collect all rows with the same
+   inventory digest. Keep the first page's `archives` with the combined
+   `rows`. Use the actual source root IDs from the host.
+2. Build the reference and candidate. For a loose tree, use the same
+   `Inventory` schema with a null container digest. Supply every file's
+   relative path, size and SHA-256. Mark any failed scan incomplete.
+3. Keep one rule ID per history. Append a higher revision with action
+   `retain` or `reverse` to withdraw a prior exclusion. Keep old revisions.
+
+```python
+from project_review import compare, from_archive
+
+rule = dict(rule_id="example", revision=1, project="Atlas", aliases=["Orion"],
+            roots=["source", "backup"], distinctive_paths=["src/chart.cs"],
+            exceptions=["personal.csv"], action="exclude")
+original = from_archive(report, "a", "source", "old.7z")
+candidate = from_archive(report, "b", "backup", "new.txz")
+decision = compare([rule], original, candidate)
+```
+
+Use exact root IDs. Exceptions match a relative path or its suffix under
+a wrapper directory. Logs and common document types stay separate.
+The host matches unique nonempty file contents by size and SHA-256.
+It ignores dependencies, build products, templates and generic names
+when it computes coverage. Each fraction uses the number of eligible
+files on that side. A confirmed alternate needs at least two matches,
+80 percent coverage on each side and a named solution or distinctive
+path. It also needs two distinctive matches or two stable path endings.
+A matching container digest requires consistent member evidence.
+
+Check the classification, evidence on both sides, conflicts, rule revision
+and scope. Hold possible relationships and insufficient evidence for
+review. Only matched paths can enter `proposed_exclusions`. Preserve the
+rest, including unrelated files in mixed exports. A report never excludes
+a whole container. It cannot authorize deletion.

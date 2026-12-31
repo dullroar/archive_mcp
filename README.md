@@ -1,6 +1,6 @@
 # archive_mcp
 
-This local MCP server converts archives and inspects ZIP and ZIP64 files over stdio. It plans extraction,
+This local MCP server converts archives and inspects ZIP, ZIP64, 7z and TXZ files over stdio. It plans extraction,
 writes derivatives and verifies the files and ledger after a restart. The ZIP
 tools cover MCP-04 through MCP-07 and MCP-16 through MCP-20. The separate
 [host adapters](HANDOFF.md) support review and approved moves.
@@ -15,6 +15,7 @@ See [verification stages and fixture commands](ROADMAP.md) for scope and deferre
 | Goal | First call | Next step |
 | --- | --- | --- |
 | Convert or unpack an archive | `archive.list_archive_formats` | [Preview and verify a derivative](#convert-archives-and-extract-folders) |
+| List 7z, TXZ and ZIP members | `archive.list_members` | [Page a read-only inventory](#page-a-read-only-inventory) |
 | Review a large ZIP | `archive.cache_extraction_plan` | [Review pages and resume a job](#page-large-zip-plans) |
 | Check loose copies | `archive.verify_files` | [Compare against a manifest](#verify-loose-files-against-a-review-manifest) |
 | Check a saved article | `archive.index_blogger_page` | [Compare page versions in the private host](HANDOFF.md#private-container-and-project-recovery) |
@@ -81,6 +82,43 @@ with `get_info` and use `metadata` to check the fields you need to preserve.
 For Takeout mail, use the [mailbox handoff](HANDOFF.md#takeout-mail).
 It shows how to add the optional `mbox` client to this repository's Python host.
 
+## Page a read-only inventory
+
+Call `inspect_archive` for one file. Use `list_members` for one to 32
+independent files. Archive 0.8.0 recognizes ZIP, ZIP64, 7z and XZ-compressed
+TAR by content. This includes `.txz` and `.tar.xz`. A standalone XZ stream
+returns `standalone_xz`. Use `convert_archive` for a separate derivative.
+
+```json
+{"items":[{"id":"a","path":"old.7z"},{"id":"b","path":"new.txz"}],"mode":"hash","limit":200}
+```
+
+Repeat the same items, order, roots, options and mode. Set `start` to
+`next` and pass the returned `inventory_digest` until `next` is null.
+Only the latest inventory stays in memory for 15 minutes. This includes
+a single-file inspection that you can continue in `list` mode. A new scan
+without the digest replaces it. If you get `stale_inventory`, restart
+at zero. The digest identifies a snapshot. It grants no write access.
+
+Check each entry in `archives` for the container SHA-256, byte count,
+format, compression, entry count, `complete` and `reasons`. Member rows
+include the original `name`, zero-based `ordinal`, `safe_path`, kind,
+size, timestamp, checksum and `issues`. Null means unavailable. For
+example, libarchive does not give this reader a per-file packed size
+or codec for solid 7z. Use `list` to read names. Only `hash` reads each
+regular file to compute SHA-256. Check `bytes_read_for_hash` on each
+row and require `complete` and `content_verified` before comparison.
+Keep every page together. See [project review](HANDOFF.md#review-project-versions).
+
+The scan uses no extraction directory, passwords or cloud hydration.
+It reads one container level. Limits are 50,000 entries per file,
+100,000 per batch, 128 path components, 64 GiB per input, 64 GiB
+expanded per batch, a 56 MiB report budget, 768 MiB per worker and
+120 seconds for the worker batch. A page holds up to 200 rows. Check
+partial results for duplicate or unsafe names, links, split volumes,
+encryption, damage and limits. Run `python perf_inventory.py` to check
+55,107 synthetic members across 14 7z and six TXZ files.
+
 ## Intake
 
 1. Call `capabilities`. Use `inventory` on a stable directory. Pass `next` as
@@ -98,7 +136,8 @@ It shows how to add the optional `mbox` client to this repository's Python host.
 2. Use `inspect_archive` to identify the container. Pass independent parts
    to `list_members`. Set `mode` to `list` for ordinal records, `hash` for
    verified bytes, `albums` for candidate JSON links or `routes` for nested
-   GPX and KML. Treat names as untrusted data. Keep full results local.
+   GPX and KML. Only ZIP supports albums, routes, comparisons and the
+   extraction plan in steps 3 and 4. Treat names as untrusted data. Keep full results local.
    Check errors and per-row status before using results. `compare_archives`
    also accepts loose inputs. A repeated byte count does not imply
    reclaimable space.
