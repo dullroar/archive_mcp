@@ -16,7 +16,32 @@ Discovery starts metadata, GPX, FFmpeg, vips, Pandoc and mbox from each checkout
 `.venv`. It checks fresh processes. A client can still have cached schemas.
 Use `python smoke.py` to check the archive server separately.
 
+## December 30 verification
+
+Fresh stdio sessions started with the seven registered WSL commands.
+The checkout tests also opened all six peers on Windows and WSL.
+The counts include root discovery. They describe the tested revisions.
+Check the current client before relying on an operation.
+
+| Server | Tools | Example |
+| --- | ---: | --- |
+| archive | 17 | `archive.run_extraction_job` |
+| metadata | 27 | `metadata.query_sqlite` |
+| gpx | 14 | `gpx.write_gpx` |
+| ffmpeg | 19 | `ffmpeg.probe` |
+| vips | 30 | `vips.get_info` |
+| pandoc | 3 | `pandoc.list_pandoc_formats` |
+| mbox | 7 | `mbox.inspect_eml` |
+
+For an optional path handoff test, run `python fleet_smoke.py "$REPOS"`.
+It uses synthetic files and the checkout interpreters. A successful test
+does not establish access to other roots or refresh running clients.
+Check `codex mcp list` or `claude mcp list` for client registrations.
+
 ## December 29 snapshot
+
+The following table and installation notes record an earlier environment.
+Use the fresh catalog for current paths and versions.
 
 The findings and proposed registration changes below apply to the recorded
 revisions and environments. Check current registrations before acting on them.
