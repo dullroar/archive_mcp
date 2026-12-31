@@ -2,9 +2,17 @@
 
 Use synthetic data under separate roots. Leave any retirement step outside the server. Each new adapter must pass the existing traversal, link, path collision, expansion, partial write, mutation, interruption and readback fixtures. Never advertise a loader as an available decoder until it processes a test payload.
 
-| Stage | Scope | Required evidence before enabling |
+The stages below describe the original verification goals. For current
+reader and writer directions use `archive.list_archive_formats`. Tests
+cover ZIP, tar, 7z, cpio, gzip, bzip2, XZ and Zstandard conversions.
+They do not establish support for every historical method or variant.
+Keep the [conversion workflow](README.md#convert-archives-and-extract-folders)
+separate from [resumable ZIP extraction](README.md#page-large-zip-plans).
+An installed reader can still reject a specific file.
+
+| Stage | Scope | Verification target |
 | --- | --- | --- |
-| MCP-17 A | Stored and deflated single-volume ZIP and ZIP64 | This candidate. Force ZIP64 structures in a small fixture. Confirm real large-file and multilingual behavior separately. |
+| MCP-17 A | Stored and deflated single-volume ZIP and ZIP64 | Force ZIP64 structures in a small fixture. Confirm real large-file and multilingual behavior separately. |
 | MCP-17 B | tar with ustar, PAX and GNU variants, then gzip, bzip2, xz, LZMA and compressed tar | Reject devices, links and escaping paths. Bound every layer including sparse files. Test bad checksums, truncation, trailing streams and metadata precision. Distinguish unsupported legacy bzip. |
 | MCP-17 C | Solid 7z, split volumes and encryption | Test missing volumes, unavailable credentials, solid-block limits and cancellation. Use a local secret reference. Never accept passwords in arguments. |
 | MCP-17 D | Zstandard, LZ4, Unix compress, RAR, RAR5, CAB, cpio, ar, ISO, WIM, XAR, LHA, DEB and RPM | Verify each local backend and license. Probe the format from content. Keep package boundaries. Test an unavailable codec and mixed nested formats. |

@@ -10,6 +10,15 @@ backups. The server has no delete, overwrite, retirement, shell or network tool.
 
 See [verification stages and fixture commands](ROADMAP.md) for scope and deferred work.
 
+## Choose a workflow
+
+| Goal | First call | Next step |
+| --- | --- | --- |
+| Convert or unpack an archive | `archive.list_archive_formats` | [Preview and verify a derivative](#convert-archives-and-extract-folders) |
+| Review a large ZIP | `archive.cache_extraction_plan` | [Review pages and resume a job](#page-large-zip-plans) |
+| Check loose copies | `archive.verify_files` | [Compare against a manifest](#verify-loose-files-against-a-review-manifest) |
+| Check a saved article | `archive.index_blogger_page` | [Compare page versions in the private host](HANDOFF.md#private-container-and-project-recovery) |
+
 ## Candidate setup
 
 Use Python 3.12–3.14 for a local checkout. The Linux and Windows storage
