@@ -16,9 +16,10 @@ import conversion
 import packing
 import extraction
 import intake
+import jobs
 
 mcp = MCPServer('archive', version=package_version('mcp'), log_level='WARNING')
-VERSION = '0.6.0'
+VERSION = '0.7.0'
 Identifier = Annotated[str, Field(min_length=1, max_length=128)]
 Name = Annotated[str, Field(min_length=1, max_length=2048)]
 Token = Annotated[str, Field(pattern='^[a-f0-9]{64}$')]
@@ -90,6 +91,7 @@ def page(rows, start, limit):
 def capabilities() -> dict[str, Any]:
     """Discover multi-format archive conversion, ZIP creation, verified extraction and handoffs to media, mail, GPX, Pandoc and metadata."""
     return {'conversion': conversion.formats(), 'handoffs': {
+                'large ZIP': 'cache_extraction_plan -> run_extraction_job (apply, progress, verify)',
                 'archives': 'list_archive_formats -> convert_archive -> verified output path or folder',
                 'ZIP/KMZ': 'plan_extraction -> extract -> verify_extraction -> gpx.write_gpx for KML',
                 'mbox': 'mbox.inspect_mbox -> export_eml -> inspect_eml -> export_attachment',
@@ -209,6 +211,25 @@ def compare_archives(items: Sources, loose: Annotated[list[Input], Field(max_len
         rows.append({**item.model_dump(), **record})
     return {**page(intake.duplicates(rows), start, limit),
             'errors': [{'id': row['id'], 'status': row['status']} for row in rows if row['status'] != 'ok']}
+
+
+@guarded
+def cache_extraction_plan(items: Sources, routes: bool = False, selected: Selection | None = None,
+                          cursor: Name | None = None) -> dict[str, Any]:
+    """Build a private 24-hour ZIP plan on disk. Review every page with cursor=next_cursor.
+    Keep all items, roots, flags and selection identical. Pages do not rehash the ZIP.
+    Supply plan_id and approved token to run_extraction_job. Use plan_extraction for a disk-free preview."""
+    return jobs.page(records(items), routes, selected, cursor)
+
+
+@guarded
+def run_extraction_job(items: Sources, plan_id: Token, token: Token, action: Literal['apply', 'progress', 'verify'],
+                       routes: bool = False, selected: Selection | None = None,
+                       batch_size: Annotated[int, Field(ge=1, le=archives.MAX_ENTRIES)] = archives.MAX_ENTRIES
+                       ) -> dict[str, Any]:
+    """Run or resume an approved cached ZIP plan independently of review page size.
+    Apply can process the entire plan. Progress checks output files. Verify checks the ZIP and ledger."""
+    return jobs.run(records(items), plan_id, token, routes, selected, action, batch_size)
 
 
 @guarded

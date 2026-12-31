@@ -30,7 +30,7 @@ ALLOWED = {
     'pandoc': {'pandoc_convert', 'list_pandoc_formats'},
 }
 ALLOWED['archive'].update({'inventory', 'inspect_manifest', 'inspect_archive', 'create_zip',
-                           'list_archive_formats', 'convert_archive'})
+                           'list_archive_formats', 'convert_archive', 'cache_extraction_plan', 'run_extraction_job'})
 ALLOWED['metadata'].update({'largest_files', 'query_sqlite', 'audit_metadata', 'inspect_container',
                             'read_document_attributes', 'compare_metadata', 'write_metadata', 'copy_metadata',
                             'export_metadata_csv', 'apply_metadata_manifest'})

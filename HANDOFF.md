@@ -458,3 +458,35 @@ For a filed item, build an exclusion event from the confirmed receipt with
 the original path, current path, target ID, owner, bytes, SHA-256 and scope.
 Keep the event and the receipt together. Historical decisions never grant
 permission to move or retire a file. Use synthetic fixtures for verification.
+
+## Private container and project recovery
+
+Use these local Python functions only in a trusted host. Keep the source,
+live files, private evidence and empty review directory separate. These
+workflows do not delete anything or update an intake rule.
+
+- `recovery.preview(root, item, owner, extraction_token, aliases, keepers)`
+  rechecks an approved, complete single-ZIP plan. Each alias needs a unique
+  `id`, `project`, `owner`, relative `path`, `timestamp_ns`, member `index`,
+  `bytes` and `sha256`. Supply `decision=keep` and a `keeper_id`, or
+  `decision=exclude` with an explicit `review_id`. Supply every historical
+  occurrence, including empty files. Keepers map IDs to verified live paths
+  with the same owner, size and digest. Compare the returned counts with the
+  original path map. A ZIP alone cannot prove that every alias was supplied.
+- Review the counts and the full map. Use `recovery.pin` with the approved
+  overlay token to write and read back a new private JSON file. Store the
+  token independently. Load that JSON and use `recovery.restore` with the
+  same token and an empty directory for a rehearsal. Each project gets a
+  namespace. Git metadata uses `archived-git-data` in the review copy.
+  Original names and timestamps remain in the overlay.
+- `recovery.review_container` reports exact candidate identity separately
+  from the member decisions. `recovery.duplicate_preview` rechecks the
+  staged copy and live keepers. An unavailable keeper stops review.
+- `snapshot.resolve_page_edits` follows reviewed `PageEdit` records between
+  version IDs. Keep one owner and page ID per chain. Pass the verified last
+  file under its final version ID. Only the final path can be retained.
+  Conflicts, reversals, cycles and stale copies stay on hold. No mixed page
+  becomes an exact whole-file exclusion or an overwrite instruction.
+
+See `test_recovery.py` for the input records and a seven-path restore.
+Run `python perf_recovery.py` to pin and reload 78,190 synthetic occurrences.

@@ -54,13 +54,15 @@ def destinations(rows):
         row['destination'] = '/'.join(mapped)
 
 
-def build(items, routes=False, selected=None):
+def build(items, routes=False, selected=None, *, hashes=None):
     require(0 < len(items) <= MAX_PARTS and len({i['id'] for i in items}) == len(items), 'selection')
     budget = {'entries': archives.MAX_ENTRIES, 'bytes': archives.MAX_EXPANDED}
     rows, sources = [], []
     for item in items:
         result = archives.visit(item, 'routes' if routes else 'hash', deep=routes, budget=budget)
         sources.append([item, result['sha256']])
+        if hashes is not None:
+            hashes[item['id']] = result['sha256']
         rows.extend(result['rows'])
     if selected is not None:
         ids = set(selected)
@@ -80,12 +82,14 @@ def build(items, routes=False, selected=None):
             'folder': 'job-' + tag[:24]}
 
 
-def checked(parent, name, folder, create):
+def checked(parent, name, folder, create, names=None):
     """Require the literal spelling on disk, including on NTFS with 8.3 enabled."""
     path = parent / name
     if folder and create:
         try:
             path.mkdir(mode=0o700)
+            if names is not None and parent in names:
+                names[parent].add(name)
         except FileExistsError:
             pass
     try:
@@ -93,7 +97,13 @@ def checked(parent, name, folder, create):
     except FileNotFoundError:
         require(create and not folder, 'missing_output')
         return path, False
-    require(any(entry.name == name for entry in parent.iterdir()), 'alias_collision')
+    if names is None:
+        require(any(entry.name == name for entry in parent.iterdir()), 'alias_collision')
+    else:
+        # Cache literal directory names only during this pass. Always lstat each path.
+        if parent not in names:
+            names[parent] = {entry.name for entry in parent.iterdir()}
+        require(name in names[parent], 'alias_collision')
     require(folder == path.is_dir() and (folder or info.st_nlink == 1), 'collision')
     return path, True
 
@@ -120,6 +130,11 @@ def publish(parent, name, expected, writer):
 
 def apply(items, token, routes=False, selected=None, verify=False, limit=None):
     plan = build(items, routes, selected)
+    return _apply(items, plan, token, routes, verify, limit)
+
+
+def _apply(items, plan, token, routes, verify, limit, *, expected=None):
+    names = {}
     require(plan['token'] == token, 'plan_changed')
     require(not plan['rejected'], 'rejected_entries')
     base = output()
@@ -138,12 +153,14 @@ def apply(items, token, routes=False, selected=None, verify=False, limit=None):
         if current['id'] not in wanted:
             return
         row = wanted.pop(current['id'])
+        require(current['status'] == 'ok' and all(row[k] == current[k] for k in
+                ('name', 'size', 'index', 'directory', 'outer_sha256', 'chain')), 'source_changed')
         components = row['destination'].split('/')
         folder = parent
         for part in components[:-1]:
-            folder, _ = checked(folder, part, True, not verify)
+            folder, _ = checked(folder, part, True, not verify, names)
         name = components[-1]
-        dest, exists = checked(folder, name, row['directory'], not verify)
+        dest, exists = checked(folder, name, row['directory'], not verify, names)
         if not exists:
             if limit is not None and written >= limit:
                 remaining += 1
@@ -156,7 +173,9 @@ def apply(items, token, routes=False, selected=None, verify=False, limit=None):
         completed += 1
 
     for item in items:
-        archives.visit(item, 'routes' if routes else 'list', callback=handle, deep=routes)
+        result = archives.visit(item, 'routes' if routes else 'list', callback=handle, deep=routes)
+        if expected is not None:
+            require(result['sha256'] == expected[item['id']], 'source_changed')
     require(not wanted, 'source_changed')
     if not remaining:
         # The ledger is an output only. A retry never trusts it as an input.
