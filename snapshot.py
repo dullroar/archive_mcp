@@ -3,6 +3,9 @@ import os
 from collections import defaultdict
 from html import escape
 from urllib.parse import quote
+from typing import Literal
+
+from pydantic import BaseModel, ConfigDict
 
 import catalog
 import mcp_fs_policy as fs
@@ -147,3 +150,72 @@ def pages(snapshot, groups):
             pages[gid] = ('<!doctype html><meta charset="utf-8"><title>' + title +
                           '</title><h1>' + title + '</h1><ul>' + ''.join(lines) + '</ul>')
     return dict(pages=pages, unresolved=unresolved, snapshot=snapshot['snapshot'])
+
+
+class PageEdit(BaseModel):
+    model_config = ConfigDict(strict=True, extra='forbid')
+    before: str | int
+    after: str | int
+    decision: Literal['filter', 'reverse']
+    review_id: str
+
+
+def resolve_page_edits(root, versions, edits, keepers):
+    """MCP-55. Review mixed pages without changing intake or restoring older content."""
+    fs.locate(root, roots=[root])
+    successors = defaultdict(list)
+    reversed_versions = set()
+    require(len(versions) <= 100000 and len(edits) <= 100000, 'selection')
+    for record in edits:
+        edit = PageEdit.model_validate(record).model_dump()
+        before, after = edit['before'], edit['after']
+        require(before in versions and after in versions and edit['review_id']
+                and edit['decision'] in ('filter', 'reverse'), 'invalid_edit')
+        require(versions[before]['owner'] == versions[after]['owner']
+                and versions[before]['page_id'] == versions[after]['page_id'], 'wrong_page')
+        if edit['decision'] == 'reverse':
+            reversed_versions.update((before, after))
+        else:
+            successors[before].append(edit)
+
+    rows = []
+    for original in versions:
+        current = original
+        chain, visited, reason = [], set(), None
+        while True:
+            if current in reversed_versions:
+                reason = 'reversal'
+                break
+            if len(chain) >= 256:
+                reason = 'chain_limit'
+                break
+            if current in visited:
+                reason = 'cycle'
+                break
+            visited.add(current)
+            links = successors[current]
+            if not links:
+                break
+            if len(links) != 1 or current in keepers:
+                reason = 'divergent'
+                break
+            chain.append(links[0]['review_id'])
+            current = links[0]['after']
+        keeper = keepers.get(current)
+        if reason is None:
+            if not keeper:
+                reason = 'missing_keeper'
+            else:
+                try:
+                    require(keeper['owner'] == versions[current]['owner']
+                            and key(keeper) == key(versions[current]), 'changed')
+                    matches(relative(root, keeper['path']), keeper)
+                except (ValueError, OSError):
+                    reason = 'unverified_keeper'
+        row = dict(version_id=original, original=versions[original], reviews=chain,
+                   action='hold' if reason else 'retain_filtered', reason=reason,
+                   restore_original=False, exclude_whole_file=False)
+        if not reason:
+            row.update(final_id=current, keeper_id=keeper['id'], path=keeper['path'])
+        rows.append(row)
+    return rows

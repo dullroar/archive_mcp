@@ -39,7 +39,7 @@ For a restricted deployment, register one stdio server named archive. This Windo
 }
 ```
 
-Restart the server process and refresh tool discovery. Expect capabilities version 0.6.0 and fifteen tools. To roll back, remove only that new registration and restart. Leave sources and derivatives in place.
+Restart the server process and refresh tool discovery. Expect capabilities version 0.7.0 and seventeen tools. To roll back, remove only that new registration and restart. Leave sources and derivatives in place.
 
 ## Build a local trip archive
 
@@ -264,3 +264,26 @@ run `python fleet_smoke.py /path/to/repos` with the Archive interpreter.
 This optional test unpacks a synthetic ZIP and passes local paths over stdio.
 It checks mail, image, audio, SQLite, document and route results. It uses
 temporary folders and requires no personal files or client registration.
+
+## Page large ZIP plans
+
+Use `cache_extraction_plan` for ZIPs with many members. This opt-in preview
+stores private names and hashes in a new `plan-<plan_id>` directory under
+the output root. The plan lasts 24 hours and holds up to 128 MiB of rows.
+Keep the output root private. Retain source files and ledgers separately.
+Remove expired plan caches only after checking that no client needs them.
+For a preview without a persistent cache use `plan_extraction`.
+
+1. Pass the ordered `items` and any `routes` and `selected` options.
+   Follow `next_cursor` as `cursor` until null. Each page has up to 200 rows.
+   Keep the roots, path policy, items and options identical on all calls.
+2. Review the whole plan. Pass the `plan_id`, approved `token` and the same
+   request to `run_extraction_job`. Set `action` to `apply`. The default
+   processes up to 50,000 entries. Set `batch_size` to pause after a
+   smaller number of new files. Repeat to resume. Existing files must match.
+3. Use `action=progress` to count verified outputs without reading member
+   streams. Use `action=verify` to recheck sources, derivatives and ledger.
+   Rebuild and review the plan if the source or policy changes or the plan
+   expires. No action replaces an edited derivative.
+
+Run `python perf_jobs.py` to measure a synthetic 32,679-member plan.

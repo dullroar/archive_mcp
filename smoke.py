@@ -45,8 +45,12 @@ async def main():
                     result = await client.call_tool(name, args)
                     assert not result.is_error, result.content
                     return result.structured_content
-                assert len(tools) == 15 and 'create_zip' in tools
+                assert len(tools) == 17 and 'create_zip' in tools
                 if not attempt:
+                    cached = await call('cache_extraction_plan', items=items)
+                    progress = await call('run_extraction_job', items=items, plan_id=cached['plan_id'],
+                                          token=cached['token'], action='progress')
+                    assert progress['remaining'] == 2, progress
                     formats = await call('list_archive_formats')
                     assert '7z' in formats['write'], formats
                     args = dict(item=dict(items[0], path='single.zip'), destination='out.tar.bz2', to='tar.bz2')
@@ -83,7 +87,7 @@ async def main():
                 if attempt:
                     assert (await call('verify_extraction', items=items, token=token))['verified'] == 2
         assert original == (src / 'a.zip').read_bytes()
-        print('15 archive tools, restart and readback passed')
+        print('17 archive tools, restart and readback passed')
 
 
 if __name__ == '__main__':
