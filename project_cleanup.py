@@ -100,6 +100,7 @@ def directories(root, trees, decisions):
 
 def preview(root, files, proofs, aliases, holds, trees):
     """Read a complete, owner-scoped physical inventory and additional logical aliases."""
+    require(root.is_absolute() and '..' not in root.parts, 'absolute_path')
     fs.locate(root, roots=[root])
     require(not fs.selection_options()['allow_hydration'], 'no_hydration')
     require(len(files) + len(aliases) <= LIMIT and len(trees) <= 1000, 'selection')
@@ -184,6 +185,7 @@ def review_again(root, plan, token):
 
 def apply(root, plan, token, directory):
     """Publish the reviewed restore map outside the source tree. Never remove originals."""
+    require(directory.is_absolute() and '..' not in directory.parts, 'absolute_path')
     checked = review_again(root, plan, token)
     return recovery.pin(root, checked, token, directory)
 
@@ -212,6 +214,7 @@ def stage_preview(root, saved, token, holding):
 
 def stage(root, pinned, token, holding, approved_stage, journal):
     """Recheck the pinned map and directory snapshots before a reversible local move."""
+    require(all(p.is_absolute() and '..' not in p.parts for p in (pinned, journal)), 'absolute_path')
     fs.locate(pinned)
     require(pinned.name == token + '.restore.json' and not pinned.is_relative_to(root), 'map_location')
     with pinned.open(encoding='utf8') as stream:

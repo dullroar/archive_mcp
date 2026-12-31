@@ -73,7 +73,7 @@ def preview(root, manifest, sha256, directory, share=None):
     for path in (root, manifest, directory):
         require(path.is_absolute() and '..' not in path.parts, 'absolute_path')
         fs.locate(path, output=path == directory)
-    require(directory.is_dir() and not directory.is_relative_to(root), 'output_directory')
+    require(directory.is_dir() and directory != root, 'output_directory')
     require(intake.plain(manifest).st_size <= 2 * 1024**2, 'manifest_limit')
     with manifest.open('rb') as source:
         data = source.read(2 * 1024**2 + 1)

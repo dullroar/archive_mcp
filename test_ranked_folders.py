@@ -72,6 +72,16 @@ class RankedFolders(Scratch):
                 with self.assertRaisesRegex(intake.Rejected, 'windows_required'):
                     ranked.apply(plan, plan['token'])
 
+    def test_local_output_under_scan_root(self):
+        output = self.src / 'private-shortcuts'
+        output.mkdir()
+        args = self.prepare()
+        local = ranked.preview(*args[:3], output)
+        self.assertEqual(len(local['links']), 3)
+        self.assertFalse(list(output.iterdir()))
+        with self.assertRaisesRegex(intake.Rejected, 'output_directory'):
+            ranked.preview(*args[:3], self.src)
+
     def test_stale(self):
         args = self.prepare()
         with self.assertRaisesRegex(intake.Rejected, 'invalid_share'):

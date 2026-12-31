@@ -606,8 +606,8 @@ plan = ranked_folders.preview(root, manifest, manifest_sha256, directory)
 receipt = ranked_folders.apply(plan, plan["token"])
 ```
 
-Use the original scan root and an existing private output folder outside
-it. The preview checks rank, parent, file identity and size. A placeholder
+Use the original scan root and a separate existing private output folder.
+For a whole-volume ranking this folder can be under the scan root. The preview checks rank, parent, file identity and size. A placeholder
 uses directory metadata only. A renamed parent requires a new ranking.
 Each rank gets a unique link to its local containing folder. The host
 checks the raw target and empty arguments before and after publication.
