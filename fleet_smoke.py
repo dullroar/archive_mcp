@@ -11,6 +11,7 @@ import wave
 import zipfile
 
 from smoke import connect
+import ranked_folders
 
 
 def build(base, archive):
@@ -67,6 +68,15 @@ async def run(base, repos):
     query = await invoke('metadata', 'query_sqlite', path=str(root / 'files.db'),
                          sql='SELECT extension(path), count(*) FROM files GROUP BY 1')
     assert query['rows'] == [['.kml', 1]]
+    manifest = out / 'ranked.json'
+    rank = dict(directory=str(root), destination=str(manifest), explorer=True)
+    draft = await invoke('metadata', 'largest_files', **rank)
+    ranked = await invoke('metadata', 'largest_files', **rank, preview=False,
+                          expected_preview=draft['preview_token'])
+    shortcuts = ranked_folders.preview(root, manifest, ranked['manifest_sha256'], out)
+    assert len(shortcuts['links']) == 6 and all(r['target'] == str(root) for r in shortcuts['links'])
+    if os.name == 'nt':
+        assert ranked_folders.apply(shortcuts, shortcuts['token'])['verified'] == 6
     image = await invoke('vips', 'get_info', input_path=str(root / 'image.ppm'))
     assert (image['width'], image['height']) == (2, 1)
     media = await invoke('ffmpeg', 'probe', input=str(root / 'audio.wav'))

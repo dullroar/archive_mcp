@@ -532,3 +532,89 @@ and scope. Hold possible relationships and insufficient evidence for
 review. Only matched paths can enter `proposed_exclusions`. Preserve the
 rest, including unrelated files in mixed exports. A report never excludes
 a whole container. It cannot authorize deletion.
+
+## Review rebuildable project files
+
+MCP-56 works in the trusted host. Use a stable local tree. Keep other writers
+out until verification finishes. Use the same filesystem scope for each step.
+Keep the catalog, proof records and holds private.
+
+Call `project_cleanup.preview(root, files, proofs, aliases, holds, trees)`.
+Use an absolute local Path for `root`. Supply the complete keeper inventory.
+
+- `files` maps unique IDs to records with `owner`, `project`, root-relative
+  `path`, `role`, `bytes` and `sha256`. Use forward slashes.
+- `proofs` maps a file ID to a reviewed build or installation record.
+  Supply a nonempty `record` ID and its original `occurrence` with the six
+  fields above. Obtain evidence independently. A folder name, extension
+  or digest alone gives no authority. Only explicit `compiler`, `cache`,
+  `installed` or `generated_site` roles and the file types in `PRODUCTS`
+  can qualify. Preserve original source, manifests, lockfiles, revisions,
+  logs, runtime data and editorial files. Check `compressed_review` separately.
+- `aliases` lists additional retained logical paths. Each needs its own
+  `id`, `project`, `owner`, `path`, `keeper_id`, `bytes`, `sha256` and
+  `timestamp_ns`. The host selects a verified same-owner replacement
+  or holds the only remaining keeper. It preserves distinct variants.
+- `holds` lists physical file IDs to keep. `trees` lists nonoverlapping
+  relative folders to inspect. A new child invalidates the preview.
+  A mixed directory stays in place. Empty trees get no cleanup action.
+
+Review `rows`, `directories`, `replacements` and `projects`. Unique bytes
+count one copy of each content identity in a project. Excluded bytes
+are logical sizes and cannot predict disk space savings. The host limits
+the review to 100,000 files and aliases and 100,000 tree entries.
+
+After approval, call `project_cleanup.apply(root, plan, token, maps)`.
+This pins a new restore map in an existing private directory outside
+the source tree. Load that JSON as `saved`. Keep the original token.
+Use `recovery.restore(root, saved, token, empty_directory)` to create
+and verify all surviving aliases in a new tree. Check future candidates
+with `project_cleanup.suppress(root, saved, token, candidate, holds)`.
+It requires the same owner, project, role, relative path and actual bytes.
+A new hold overrides the recorded exclusion.
+
+Optional staging needs separate approval. Choose an empty local holding
+folder under the root, outside the reviewed trees and on the same volume.
+Keep the move plan. Supply a fresh journal path outside the root.
+
+```python
+moves = project_cleanup.stage_preview(root, saved, token, "holding")
+# Review the exact moves and approve their token before continuing.
+moved = project_cleanup.stage(root, pinned_path, token, "holding", moves["token"], journal)
+```
+
+The host checks the map and tree again. It moves up to 10,000 approved
+files to opaque names without overwriting files. It never moves whole
+directories or calls the Recycle Bin. Staging does not free disk space.
+For an interrupted move use the original journal and approved plan with
+`placement.apply(root, moves, moves["token"], journal, saved["rows"], [])`.
+To reverse a completed move review
+`placement.reverse_preview(root, moves, moved["targets"])` and apply that
+plan with the updated targets. Stop on a collision or changed file.
+
+## Verify ranked folders
+
+For MCP-57 call `metadata.largest_files` on the same host with `explorer=true`
+and a new private JSON `destination`. Windows Codex calls this server
+`file_metadata`. Review skipped entries. Apply with `preview=false` and
+the approved `expected_preview`. Keep the returned `manifest_sha256`
+separate from the file. Use absolute local Path objects in the trusted host.
+
+```python
+plan = ranked_folders.preview(root, manifest, manifest_sha256, directory)
+# Review the local targets, then approve the token on Windows.
+receipt = ranked_folders.apply(plan, plan["token"])
+```
+
+Use the original scan root and a separate existing private output folder.
+For a whole-volume ranking this folder can be under the scan root. The preview checks rank, parent, file identity and size. A placeholder
+uses directory metadata only. A renamed parent requires a new ranking.
+Each rank gets a unique link to its local containing folder. The host
+checks the raw target and empty arguments before and after publication.
+It never opens a link. If a shortcut already exists, use a new directory.
+If publication stops partway through, keep the partial folder separate.
+
+Only if the host already has an explicit share mapping for the scan root,
+pass its UNC prefix as `share` to preview. The host returns optional
+`unc_text` for display only. It never creates, probes or opens a share.
+Administrative shares and remote shortcut targets are unsupported.

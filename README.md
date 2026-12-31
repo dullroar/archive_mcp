@@ -82,6 +82,13 @@ with `get_info` and use `metadata` to check the fields you need to preserve.
 For Takeout mail, use the [mailbox handoff](HANDOFF.md#takeout-mail).
 It shows how to add the optional `mbox` client to this repository's Python host.
 
+## Host tools for project and storage review
+
+Use [project cleanup](HANDOFF.md#review-rebuildable-project-files) to protect
+shared copies, apply holds and restore retained paths. Use [ranked folders](HANDOFF.md#verify-ranked-folders)
+to turn a private Metadata ranking into verified local Explorer shortcuts.
+These operations run in the trusted host. Neither adds a server deletion tool.
+
 ## Page a read-only inventory
 
 Call `inspect_archive` for one file. Use `list_members` for one to 32
