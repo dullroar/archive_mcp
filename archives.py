@@ -127,7 +127,7 @@ def visit(item, mode='list', callback=None, deep=False, budget=None):
                     rows.append(row)
                     continue
                 suffix = PurePosixPath(name).suffix.lower()
-                if mode == 'albums' and suffix == '.json' and info.file_size > BLOCK:
+                if mode in ('albums', 'photos') and suffix == '.json' and info.file_size > BLOCK:
                     row['status'] = 'sidecar_limit'
                 if suffix in PACKAGES:
                     row['package'] = suffix[1:]
@@ -147,15 +147,21 @@ def visit(item, mode='list', callback=None, deep=False, budget=None):
                 if selected:
                     if callback:
                         callback(row, zf, info)
-                    elif mode in ('hash', 'routes') and not nested:
+                    elif (mode in ('hash', 'routes') or (mode == 'photos' and suffix != '.json')) and not nested:
                         row['sha256'] = consume(zf, info)
-                    elif mode == 'albums' and suffix == '.json' and info.file_size <= BLOCK:
+                    elif mode in ('albums', 'photos') and suffix == '.json' and info.file_size <= BLOCK:
                         with tempfile.SpooledTemporaryFile(max_size=BLOCK) as scratch:
                             row['sha256'] = consume(zf, info, scratch)
                             scratch.seek(0)
                             try:
                                 obj = json.load(scratch)
                                 if isinstance(obj, dict):
+                                    if 'favorited' in obj or 'favorite' in obj:
+                                        flags = [obj[k] for k in ('favorite', 'favorited') if k in obj]
+                                        if not all(type(v) is bool and v == flags[0] for v in flags):
+                                            row['status'] = 'invalid_favorite'
+                                        else:
+                                            row['favorite'] = flags[0]
                                     title = obj.get('title')
                                     require(not isinstance(title, str) or len(title) <= 1024, 'sidecar_title_limit')
                                     row['title'] = title if isinstance(title, str) else None

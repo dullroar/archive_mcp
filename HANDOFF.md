@@ -618,3 +618,72 @@ Only if the host already has an explicit share mapping for the scan root,
 pass its UNC prefix as `share` to preview. The host returns optional
 `unc_text` for display only. It never creates, probes or opens a share.
 Administrative shares and remote shortcut targets are unsupported.
+
+## Photo review across imports
+
+Use the read-only functions in `photos.py` in the trusted local host.
+Keep inputs, receipts and history private. Use a stable collection. Do
+not run a writer during review. See [synthetic examples](test_photos.py).
+
+1. Call `inventory(items)` with all relevant ZIP parts, including later
+   sidecars. The host verifies every non-directory member by index, size
+   and SHA-256. Keep the token and all rows. A title can suggest a link.
+   Ambiguous links need review. A favorite applies to that exact frame.
+2. Use the verified extraction workflow for local photo copies. Call
+   `metadata.read_burst_manifest` with each occurrence ID as `source_id`.
+   Collect every page. Call `bursts(records, members, prior)` with those
+   results, the inventory rows and any prior approved keeper records
+   (group ID, bytes and SHA-256). Inspect each hold. A proposal needs an
+   explicit selection or camera primary and distinct frames. A name can
+   flag a variant. It cannot select the keeper. Exact copies keep their
+   own occurrences. Keep the complete report with the review decision.
+3. For rendering evidence use
+   `await photos.compare_page(host, pairs, offset=0, limit=2)`. Supply
+   the same relative paths under matching server input roots. Each
+   pair has left and right records with path and source_id. Follow
+   next_offset. Check joined, both statuses and all reasons. The host
+   joins metadata and VIPS results by ordered IDs, sizes and hashes.
+   No similarity score or metadata comparison proves a conversion.
+4. Use `decision(source, owner, scope, relation, approval=..., keeper=...)`
+   only for an owner decision. Use the original inventory row as source.
+   Supply the approval reference and the keeper ID, owner, root alias,
+   relative path, bytes and SHA-256. Keep the returned event in the
+   private append-only ledger. The digest binds all fields. It cannot
+   authenticate an approval. Accept receipts only from trusted local
+   records. These functions neither write the ledger nor recycle files.
+
+Use one of these relationships.
+
+- `equal` requires exact bytes.
+- `conversion` requires a separate verified receipt in `proof`. Include
+  kind, receipt_id, source and keeper byte identities, source_format and
+  keeper_format. Both verified and metadata_checked must be true. Hold
+  legacy pairs without that evidence.
+- `burst` records different photographs. After explicit owner approval
+  of a complete group snapshot, use
+  `burst_proof(report, occurrence, approved_snapshot)` for each approved
+  nonkeeper. The approved snapshot is the recorded `intake.identity(report)`.
+  A group label alone cannot supply this approval.
+- `restore` and `pin` hold a prior decision. Omit the keeper. For each
+  change supply the prior decision ID as `previous`. Keep both events.
+
+If a counterpart was recycled, pass its confirmed receipt as `retired`.
+Include receipt_id, root, path, bytes and SHA-256. Keep interrupted or
+unconfirmed retirements under `protected` until reconciled. Do not infer
+a retirement from a missing file.
+
+Call `review_zip(items, token, owner, scope, events, moves=moves)`. Include
+all scoped events and ordered moves. Each move specifies target_id,
+owner, bytes, sha256, root, before and after. Use after_root for a root
+change. Supply protected versions and revived favorites as byte records
+in `protected` and `favorites`. Include all sidecars as members with
+their own decisions. Repeated imports reuse decisions only for matching
+scope and exact source bytes. Check links and history. Source totals
+count each occurrence. Keeper totals count each verified target once.
+
+Retain the preview privately. Repeat the full call with the approved
+snapshot in `expected` before considering ZIP retirement. Check
+`eligible` again. Any hold, stale token or missing keeper stops the
+review. The links record substitutions. They cannot recreate a missing
+frame or the original encoding. Keep the ZIP for byte-exact recovery
+unless an independent exact restore map covers those bytes.

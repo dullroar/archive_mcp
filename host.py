@@ -31,16 +31,17 @@ ALLOWED = {
 }
 ALLOWED['archive'].update({'inventory', 'inspect_manifest', 'inspect_archive', 'create_zip',
                            'list_archive_formats', 'convert_archive', 'cache_extraction_plan', 'run_extraction_job'})
-ALLOWED['metadata'].update({'largest_files', 'query_sqlite', 'audit_metadata', 'inspect_container',
+ALLOWED['metadata'].update({'read_burst_manifest', 'compare_photo_metadata', 'largest_files', 'query_sqlite', 'audit_metadata', 'inspect_container',
                             'read_document_attributes', 'compare_metadata', 'write_metadata', 'copy_metadata',
                             'export_metadata_csv', 'apply_metadata_manifest'})
 ALLOWED['gpx'].update({'write_gpx', 'export_summary_csv', 'export_segment_csv', 'export_elevation_profile'})
-ALLOWED['vips'].update({'convert_image', 'prepare_image_batch', 'make_tiled_tiff'})
+ALLOWED['vips'].update({'compare_renderings', 'convert_image', 'prepare_image_batch', 'make_tiled_tiff'})
 ALLOWED['ffmpeg'].update({'convert_video', 'extract_audio', 'remux_video', 'trim_media'})
 ALLOWED['mbox'].update({'inspect_eml', 'export_attachment'})
 for allowed in ALLOWED.values():
     allowed.add('list_roots')
-READS = {'list_archive_formats', 'inspect_eml', 'query_sqlite', 'audit_metadata', 'inspect_container', 'read_document_attributes',
+READS = {'read_burst_manifest', 'compare_photo_metadata', 'compare_renderings',
+         'list_archive_formats', 'inspect_eml', 'query_sqlite', 'audit_metadata', 'inspect_container', 'read_document_attributes',
          'compare_metadata', 'inventory', 'inspect_manifest', 'inspect_archive', 'inspect_mbox', 'search_landmarks', 'list_roots', 'read_date_manifest', 'capabilities', 'inspect_file', 'read_metadata', 'inspect_gpx', 'validate_gpx',
          'summarize_gpx', 'probe', 'get_info', 'list_members', 'verify_files', 'index_blogger_page', 'verify_extraction', 'list_pandoc_formats'}
 
