@@ -39,6 +39,8 @@ async def main():
             '<article><h3 class="post-title"><a href="https://example.org/a">A</a></h3>'
             '<div class="post-body">One</div></article>', encoding='utf-8')
         (src / 'single.zip').write_bytes(package([('file', b'one')]))
+        album_name = 'Takeout/Google Photos/Example.../metadata.json'
+        (src / 'album.zip').write_bytes(package([(album_name, b'{}')]))
         write_tar(src / 'test.txz', 3)
         items = [{'id': 'first', 'root': 'fixture', 'path': 'a.zip'}]
         for attempt in range(2):
@@ -48,6 +50,20 @@ async def main():
                     assert not result.is_error, result.content
                     return result.structured_content
                 assert len(tools) == 17 and 'create_zip' in tools
+                album = [dict(items[0], path='album.zip')]
+                if not attempt:
+                    rejected = await call('list_members', items=album, mode='hash')
+                    member = rejected['rows'][0]
+                    assert member['status'] == 'unsafe_path' and not member['bytes_read_for_hash']
+                    recovery = dict(items=album, selected=[member['id']], recover_album_periods=True)
+                    preview = await call('plan_extraction', **recovery)
+                    row = preview['rows'][0]
+                    assert row['name'] == album_name and row['crc32_verified']
+                    assert row['destination'] == 'member-' + member['id'] + '.bin'
+                    recovery['token'] = preview['token']
+                    assert (await call('extract', **recovery))['verified'] == 1
+                else:
+                    assert (await call('verify_extraction', **recovery))['verified'] == 1
                 if not attempt:
                     txz = dict(items[0], path='test.txz')
                     header = await call('inspect_archive', item=txz)
