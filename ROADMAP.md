@@ -20,6 +20,27 @@ An installed reader can still reject a specific file.
 
 ## Host contract
 
+The [policy registry](tool_policy.py) covers 123 operations on seven servers.
+Discovery reports new names in `unclassified` and denies them until review.
+Compare the live names with the registry after a server upgrade. The public
+name `file_metadata` maps to `metadata` in this Python API. Keep all data
+local. The private flag identifies tools that need extra care in reports.
+
+The host selects a deadline for each call. The default budgets range from
+10 minutes for discovery tools to 24 hours for large ZIP jobs and mailbox
+indexing. Media operations get up to two hours. A trusted caller can supply
+`call_timeouts={('ffmpeg', 'convert_video'): 14400}` to `Host` in seconds
+(1 through 604800). Native tool limits still apply. A timeout can leave
+partial output. Inspect the output before a manual retry. An automatic
+retry can only invoke read operations, including inside compound adapters.
+Policy and timeout changes invalidate prior receipts for the affected fleet.
+
+Run `python verify_registry.py /path/to/repos` with the archive interpreter.
+It checks all seven live tool lists and exits with an error for either
+missing or unclassified tools. The default interpreter is in each sibling
+repository's `.venv`. Use an absolute `ORCHESTRATOR_FFMPEG_PYTHON` or the
+equivalent variable for another server to select a different interpreter.
+
 MCP-19 JSON v1 uses the closed models in host.py. Generate JSON Schema with
 `Manifest.model_json_schema()`. Only the trusted host maps a step ID to an
 adapter. The manifest cannot supply a command, network target or arbitrary
