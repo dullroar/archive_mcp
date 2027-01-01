@@ -24,13 +24,18 @@ class Policies(IsolatedAsyncioTestCase):
 
     def test_fleet_coverage(self):
         self.assertEqual({k: len(v) for k, v in ALLOWED.items()}, {
-            'archive': 17, 'ffmpeg': 20, 'metadata': 29, 'gpx': 14,
+            'archive': 17, 'ffmpeg': 20, 'metadata': 32, 'gpx': 14,
             'mbox': 8, 'pandoc': 3, 'vips': 32})
         for (server, tool), policy in REGISTRY.items():
             self.assertEqual(contract(self.clients, server, tool)[0], '1')
             self.assertGreater(policy.timeout_seconds, 60)
             self.assertIn(policy.effect, ('read', 'preview', 'write'))
         self.assertFalse(REGISTRY['metadata', 'largest_files'].retryable)
+        for tool in ('inventory_suffixes', 'verify_metadata_record', 'preserve_metadata'):
+            policy = REGISTRY['metadata', tool]
+            self.assertTrue(policy.private)
+            self.assertEqual(policy.effect, 'preview' if tool == 'preserve_metadata' else 'read')
+            self.assertEqual(policy.retryable, tool != 'preserve_metadata')
         self.assertTrue(REGISTRY['gpx', 'aggregate_gpx'].retryable)
         self.assertFalse(REGISTRY['vips', 'resize_image'].retryable)
         self.assertTrue(REGISTRY['mbox', 'export_review_index'].private)

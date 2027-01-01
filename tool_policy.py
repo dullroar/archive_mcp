@@ -49,11 +49,12 @@ def _registry():
     add('metadata', 'read', '''
         audit_metadata audit_sensitive_metadata compare_metadata compare_photo_metadata
         find_inconsistent_metadata find_missing_metadata inspect_container inspect_file
-        inventory_document_metadata query_sqlite read_burst_manifest read_date_manifest
+        inventory_document_metadata inventory_suffixes query_sqlite read_burst_manifest read_date_manifest
+        verify_metadata_record
         read_document_attributes read_metadata search_landmarks
     ''', private=True)
     add('metadata', 'preview', '''
-        apply_metadata_manifest copy_metadata export_metadata_csv largest_files
+        apply_metadata_manifest copy_metadata export_metadata_csv largest_files preserve_metadata
         normalize_metadata_dates set_author set_copyright set_description set_gps
         strip_metadata write_metadata
     ''', 7200, private=True)
