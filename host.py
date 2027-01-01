@@ -7,6 +7,8 @@ import shutil
 import subprocess
 import tempfile
 from contextlib import AsyncExitStack, asynccontextmanager
+from contextvars import ContextVar
+from dataclasses import asdict
 from pathlib import Path
 from typing import Literal
 
@@ -19,31 +21,9 @@ import mcp_fs_policy as fs
 from transport import environment, process_streams, StartupError
 from intake import Rejected, digest, identity, locate, plain, require
 
-ALLOWED = {
-    'archive': {'capabilities', 'list_members', 'plan_extraction', 'extract', 'verify_files', 'index_blogger_page', 'verify_extraction'},
-    'metadata': {'capabilities', 'inspect_file', 'read_metadata', 'read_date_manifest', 'search_landmarks'},
-    'vips': {'review_images', 'crop_image', 'preflight_publish', 'get_info', 'thumbnail', 'create_contact_sheet', 'compose_overlay', 'image_histogram',
-             'capabilities', 'verify_decode', 'recover_preview'},
-    'gpx': {'inspect_gpx', 'validate_gpx', 'export_points_csv', 'export_waypoints_csv', 'summarize_gpx', 'summarize_timing'},
-    'ffmpeg': {'probe', 'convert_audio', 'generate_thumbnail'},
-    'mbox': {'capabilities', 'inspect_mbox', 'export_metadata_csv', 'export_eml'},
-    'pandoc': {'pandoc_convert', 'list_pandoc_formats'},
-}
-ALLOWED['archive'].update({'inventory', 'inspect_manifest', 'inspect_archive', 'create_zip',
-                           'list_archive_formats', 'convert_archive', 'cache_extraction_plan', 'run_extraction_job'})
-ALLOWED['metadata'].update({'read_burst_manifest', 'compare_photo_metadata', 'largest_files', 'query_sqlite', 'audit_metadata', 'inspect_container',
-                            'read_document_attributes', 'compare_metadata', 'write_metadata', 'copy_metadata',
-                            'export_metadata_csv', 'apply_metadata_manifest'})
-ALLOWED['gpx'].update({'write_gpx', 'export_summary_csv', 'export_segment_csv', 'export_elevation_profile'})
-ALLOWED['vips'].update({'compare_renderings', 'convert_image', 'prepare_image_batch', 'make_tiled_tiff'})
-ALLOWED['ffmpeg'].update({'convert_video', 'extract_audio', 'remux_video', 'trim_media'})
-ALLOWED['mbox'].update({'inspect_eml', 'export_attachment'})
-for allowed in ALLOWED.values():
-    allowed.add('list_roots')
-READS = {'read_burst_manifest', 'compare_photo_metadata', 'compare_renderings',
-         'list_archive_formats', 'inspect_eml', 'query_sqlite', 'audit_metadata', 'inspect_container', 'read_document_attributes',
-         'compare_metadata', 'inventory', 'inspect_manifest', 'inspect_archive', 'inspect_mbox', 'search_landmarks', 'list_roots', 'read_date_manifest', 'capabilities', 'inspect_file', 'read_metadata', 'inspect_gpx', 'validate_gpx',
-         'summarize_gpx', 'probe', 'get_info', 'list_members', 'verify_files', 'index_blogger_page', 'verify_extraction', 'list_pandoc_formats'}
+from tool_policy import ALLOWED, READS, REGISTRY
+
+_retry_scope = ContextVar('retry_scope', default=False)
 
 
 class Record(BaseModel):
@@ -144,6 +124,7 @@ def _diagnostics(name, tools, info, revision, bound):
     approved = ALLOWED[name]
     result = dict(revision, contract_fingerprint=fingerprint, available=sorted(tools),
                   host_enabled=sorted(approved.intersection(tools)),
+                  unclassified=sorted(tools.keys() - approved),
                   server_missing=sorted(approved.difference(tools)),
                   client_discovery='unknown')
     if bound is not None:
@@ -242,7 +223,7 @@ def artifact(roots, root, path, media_type, producer, occurrence, lifetime='job'
 class Host:
     """Serial execution. Callers supply reviewed adapters, never a shell or tool output program."""
 
-    def __init__(self, clients, roots, policy, state):
+    def __init__(self, clients, roots, policy, state, *, call_timeouts=None):
         self.clients = clients
         self.diagnostics = getattr(clients, 'diagnostics', {})
         self.roots = {}
@@ -254,13 +235,20 @@ class Host:
             self.roots[alias] = root
         self.local_policy = policy
         self.policy = identity(policy)
+        self.call_timeouts = dict(call_timeouts or {})
+        for key, seconds in self.call_timeouts.items():
+            require(key in REGISTRY and type(seconds) is int and 1 <= seconds <= 604800,
+                    'invalid_call_timeout')
         # Bind all adapters to discovery, including calls after content routing.
         contracts = {name: {tool: contract(clients, name, tool)
                             for tool in sorted(set(tools) & ALLOWED[name])}
                      for name, (_, tools, _) in clients.items()}
         launches = {k: [d['revision'], d['revision_status'], d['entry_sha256'], d['contract_fingerprint']]
                     for k, d in self.diagnostics.items()}
-        self.snapshot = identity([sorted((k, str(v)) for k, v in self.roots.items()), contracts, launches])
+        policies = {f'{s}.{t}': [asdict(p), self.call_timeouts.get((s, t))]
+                    for (s, t), p in REGISTRY.items() if s in contracts and t in contracts[s]}
+        self.snapshot = identity([sorted((k, str(v)) for k, v in self.roots.items()),
+                                  contracts, launches, policies])
         self.state = state
         self.receipts = {}
         self.cancelled = False
@@ -357,7 +345,8 @@ class Host:
         seen = set()
         for step in manifest.steps:
             require(step.id not in seen and set(step.depends) <= seen, 'dependency')
-            require(not step.retries or step.tool in READS, 'non_idempotent')
+            require(not step.retries or (step.server, step.tool) in REGISTRY and
+                    REGISTRY[step.server, step.tool].retryable, 'non_idempotent')
             if step.server not in self.clients:
                 require(step.condition == 'if_available', 'missing_server')
             require(contract(self.clients, step.server, step.tool) == (step.version, step.schema_digest),
@@ -384,11 +373,15 @@ class Host:
 
     async def call(self, server, tool, **args):
         contract(self.clients, server, tool)
+        policy = REGISTRY[server, tool]
+        require(not _retry_scope.get() or policy.retryable and not args.get('allow_hydration'),
+                'non_idempotent')
         session, tools, _ = self.clients[server]
         desc = tools[tool]
         require(set(args) <= set(desc.input_schema.get('properties', {})), 'unexpected_input')
         require(Draft202012Validator(desc.input_schema).is_valid(args), 'schema_mismatch')
-        result = await asyncio.wait_for(session.call_tool(tool, args), 60)
+        timeout = self.call_timeouts.get((server, tool), policy.timeout_seconds)
+        result = await asyncio.wait_for(session.call_tool(tool, args), timeout)
         value = result.structured_content
         if result.is_error or isinstance(value, dict) and (
                 value.get('error') or value.get('status') == 'error' or value.get('ok') is False):
@@ -405,6 +398,9 @@ class Host:
             else:
                 value = json.loads(text)
         require(isinstance(value, dict), 'bad_result')
+        if server == 'pandoc' and isinstance(value.get('result'), str):
+            require(not any(line.startswith('Error:') or '→ Error:' in line
+                            for line in value['result'].splitlines()), 'conversion_failed')
         if value.get('error') or value.get('status') == 'error' or value.get('ok') is False:
             raise ToolFailure(server, tool, value)
         return value
@@ -438,7 +434,11 @@ class Host:
                 elif step.server in self.clients:
                     for attempt in range(step.retries + 1):
                         try:
-                            outputs = await bindings[step.id](self, step, refs)
+                            token = _retry_scope.set(_retry_scope.get() or bool(step.retries))
+                            try:
+                                outputs = await bindings[step.id](self, step, refs)
+                            finally:
+                                _retry_scope.reset(token)
                             for obj in outputs:
                                 require(obj.producer == step.id, 'wrong_producer')
                                 obj.verify(self.roots)
