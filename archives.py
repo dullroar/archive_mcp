@@ -67,16 +67,17 @@ def central(stream, budget):
     return 'zip64' if end[0] == b'PK\x06\x06' else 'zip'
 
 
-def safe(info, *, album_space=False):
+def safe(info, *, album_suffix=None):
     require(info.orig_filename == info.filename, 'unsafe_path')
     name = info.filename.removesuffix('/')
     parts = name.split('/')
-    if album_space:
+    if album_suffix is not None:
         # Validate the album stem only. The original name stays in the receipt.
         # Never pass this stem or the original path to the filesystem.
-        require(not info.is_dir() and len(parts) == 4 and parts[:2] == ['Takeout', 'Google Photos']
-                and parts[2].endswith(' ') and len(parts[2].encode()) <= 240, 'unsafe_path')
-        parts[2] = parts[2].rstrip(' ')
+        require(album_suffix in (' ', '.') and not info.is_dir() and len(parts) == 4
+                and parts[:2] == ['Takeout', 'Google Photos']
+                and parts[2].endswith(album_suffix) and len(parts[2].encode()) <= 240, 'unsafe_path')
+        parts[2] = parts[2].rstrip(album_suffix)
     for part in parts:
         component(part)
     mode = info.external_attr >> 16
@@ -104,7 +105,7 @@ def consume(zf, info, sink=None):
     return sha.hexdigest()
 
 
-def visit(item, mode='list', callback=None, deep=False, budget=None, *, album_ids=frozenset()):
+def visit(item, mode='list', callback=None, deep=False, budget=None, *, album_suffixes=None):
     """Inspect independent parts. Route mode never reports unrelated member names."""
     path = source(item)
     stamp = revision(path)
@@ -126,10 +127,11 @@ def visit(item, mode='list', callback=None, deep=False, budget=None, *, album_id
                 if mode != 'routes':
                     row.update(root=item.get('root', 'default'), path=item['path'])
                 try:
-                    recover = row['id'] in album_ids
-                    name = safe(info, album_space=recover)
-                    if recover:
-                        row['recovery_reason'] = 'takeout_album_trailing_space'
+                    ending = album_suffixes.get(row['id']) if album_suffixes else None
+                    name = safe(info, album_suffix=ending)
+                    if ending is not None:
+                        row['recovery_reason'] = ('takeout_album_trailing_period' if ending == '.'
+                                                  else 'takeout_album_trailing_space')
                 except Rejected as exc:
                     if mode == 'routes':
                         raise
@@ -159,7 +161,7 @@ def visit(item, mode='list', callback=None, deep=False, budget=None, *, album_id
                         callback(row, zf, info)
                     elif (mode in ('hash', 'routes') or (mode == 'photos' and suffix != '.json')) and not nested:
                         row['sha256'] = consume(zf, info)
-                        if recover:
+                        if ending is not None:
                             row['crc32_verified'] = True
                     elif mode in ('albums', 'photos') and suffix == '.json' and info.file_size <= BLOCK:
                         with tempfile.SpooledTemporaryFile(max_size=BLOCK) as scratch:

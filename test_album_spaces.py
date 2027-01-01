@@ -101,3 +101,67 @@ class AlbumSpaces(Scratch):
         with self.assertRaisesRegex(Rejected, 'selection|plan_changed'):
             extraction.apply(items, plan['token'], **args)
         self.assertFalse((folder/'ledger.jsonl').exists())
+
+    def test_periods_are_separate_and_preserve_album_spelling(self):
+        albums = ['Sample.', 'Sample...', 'Sample', 'Sample ', 'Sample.']
+        entries = [(self.prefix + name + '/item.heic', bytes([i])) for i, name in enumerate(albums)]
+        entries.append((self.prefix + 'Sample.../metadata.json', b'{}'))
+        rows = self.put(entries)
+        original = self.path.read_bytes()
+        self.assertEqual([r['status'] for r in rows], ['unsafe_path', 'unsafe_path', 'ok',
+                                                      'unsafe_path', 'unsafe_path', 'unsafe_path'])
+        indexes = (0, 1, 4, 5)
+        ids = [rows[i]['id'] for i in indexes]
+        items = [self.item_zip]
+        args = dict(selected=ids, recover_album_periods=True)
+        for flag in ({}, {'recover_album_spaces': True}):
+            rejected = extraction.build(items, selected=ids, **flag)
+            self.assertEqual(rejected['rejected'], len(ids))
+            self.assertTrue(all('sha256' not in row for row in rejected['rows']))
+        plan = extraction.build(items, **args)
+        self.assertEqual(plan['rejected'], 0)
+        folder = self.dest / plan['folder']
+        for flag in ({}, {'recover_album_spaces': True}):
+            with self.assertRaisesRegex(Rejected, 'plan_changed'):
+                extraction.apply(items, plan['token'], selected=ids, **flag)
+        self.assertFalse(folder.exists())
+        self.assertEqual(extraction.apply(items, plan['token'], limit=1, **args)['remaining'], 3)
+        for verify in (False, True):
+            result = extraction.apply(items, plan['token'], verify=verify, **args)
+            self.assertEqual(result['verified'], len(ids))
+        self.assertEqual(original, self.path.read_bytes())
+        ledger = [json.loads(s) for s in (folder / 'ledger.jsonl').read_text().splitlines()]
+        self.assertEqual(ledger, plan['rows'])
+        self.assertEqual({p.name for p in folder.iterdir()}, {'ledger.jsonl', *('member-' + i + '.bin' for i in ids)})
+        for row, i in zip(ledger, indexes, strict=True):
+            name, data = entries[i]
+            self.assertEqual(row['name'], name)
+            self.assertEqual(row['recovery_reason'], 'takeout_album_trailing_period')
+            self.assertTrue(row['crc32_verified'])
+            self.assertEqual(row['sha256'], hashlib.sha256(data).hexdigest())
+            self.assertEqual((folder / row['destination']).read_bytes(), data)
+        self.assertEqual(extraction.build(items)['rejected'], 5)
+
+    def test_period_recovery_rejects_other_issues_and_ambiguous_flags(self):
+        bad = ['./x', '../x', '.../x', 'Sample ./x', 'Sample. /x', 'Sample /x', 'AUX./x',
+               'Com1.../x', 'x./LPT2.txt', 'x./../f', 'x./sub/f', 'x./file.', 'x./f ',
+               'x./a:b', 'x./a\\b', 'x./', 'x/f', 'x./..', 'x./a?b', 'x./a:b:$DATA',
+               'x' * 240 + './x', 'a\\b./x']
+        paths = [self.prefix + v for v in bad] + ['Other/Google Photos/A./x', 'Takeout/Drive/A./x']
+        link = zipfile.ZipInfo(self.prefix + 'Example./item')
+        link.external_attr = (stat.S_IFLNK | 0o600) << 16
+        rows = self.put([(path, b'') for path in paths + [link]])
+        items = [self.item_zip]
+        args = dict(selected=[r['id'] for r in rows], recover_album_periods=True)
+        plan = extraction.build(items, **args)
+        self.assertEqual(plan['rejected'], len(rows))
+        self.assertFalse(any('destination' in r or 'sha256' in r for r in plan['rows']))
+        with self.assertRaisesRegex(Rejected, 'rejected_entries'):
+            extraction.apply(items, plan['token'], **args)
+        for extra in ({'routes': True}, {'recover_album_spaces': True}, {'selected': []},
+                      {'selected': None}, {'selected': args['selected'][:1] * 2}):
+            with self.assertRaisesRegex(Rejected, 'selection'):
+                extraction.build(items, **(args | extra))
+        with self.assertRaisesRegex(Rejected, 'selection'):
+            extraction.build(items + [self.item('other.zip')], **args)
+        self.assertFalse(list(self.dest.iterdir()))
