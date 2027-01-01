@@ -4,7 +4,9 @@ This repository provides local archive conversion, verified ZIP intake,
 file verification, saved page review and a host for typed MCP tools.
 Use `archive.list_archive_formats` before `archive.convert_archive`.
 For large ZIPs use `archive.cache_extraction_plan` and
-`archive.run_extraction_job`. Keep recovery decisions in the trusted host.
+`archive.run_extraction_job`. For [Takeout album recovery](README.md#recover-takeout-album-names-with-a-trailing-space-or-period),
+use `archive.plan_extraction`, `archive.extract` and `archive.verify_extraction`.
+Only this sequence accepts the recovery flags. Keep recovery decisions in the trusted host.
 Keep originals intact. Use separate roots for inputs and derivatives. Preserve the
 extraction plan, no-replace publication, readback, receipts and restart checks.
 Use synthetic fixtures. Keep personal media and review data outside the checkout.

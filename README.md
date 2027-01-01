@@ -50,7 +50,10 @@ For a restricted deployment, register one stdio server named archive. This Windo
 }
 ```
 
-Restart the server process and refresh tool discovery. Expect capabilities version 0.7.0 and seventeen tools. To roll back, remove only that new registration and restart. Leave sources and derivatives in place.
+Restart the server process and refresh tool discovery. Check for 17 tools.
+Call `archive.capabilities` for the application version (0.8.0). The version
+in the MCP initialization response identifies the SDK. To roll back, remove
+only the new registration and restart. Leave sources and derivatives in place.
 
 ## Build a local trip archive
 
@@ -77,8 +80,11 @@ within the photo server's input roots for it to read extracted photos.
 
 For a Takeout ZIP, use the [intake steps](#intake) below. Keep the ZIP and
 `ledger.jsonl`. Pass only verified paths to the next server. For example,
-ask `vips` to make a thumbnail from an extracted photo. Check its dimensions
-with `get_info` and use `metadata` to check the fields you need to preserve.
+call `file_metadata.inspect_file` on an extracted photo. Read the fields
+you need with `file_metadata.read_metadata`. Use `vips.thumbnail` to make
+a separate copy. Check its dimensions with `vips.get_info`. Repeat both
+metadata calls on the copy and compare the fields. The [Python host](HANDOFF.md)
+uses `metadata` for the registered name `file_metadata`.
 
 For Takeout mail, use the [mailbox handoff](HANDOFF.md#takeout-mail).
 It shows how to add the optional `mbox` client to this repository's Python host.
@@ -163,6 +169,19 @@ encryption, damage and limits. Run `python perf_inventory.py` to check
    `verify_extraction` and keep `ledger.jsonl` with the output. Do not
    retire a source on this evidence alone.
 
+### Recover Takeout album names with a trailing space or period
+
+For a Google Photos album directory with a trailing space or period, use
+one ZIP and select only the affected occurrence IDs. Review a separate
+`archive.plan_extraction` with `recover_album_spaces=true` or
+`recover_album_periods=true`. Use one flag per plan. Leave `routes` off.
+The cached plan and job tools do not accept these flags.
+
+Check the original names and the proposed `member-<id>.bin` paths.
+Stop if the plan rejects any entry. After approval, repeat the flag,
+selection and roots with the token in `archive.extract` and
+`archive.verify_extraction`. Keep the ledger for the original names.
+
 ## Verify loose files against a review manifest
 
 Call `verify_files` with up to 10,000 ordered items. For example, this
@@ -222,8 +241,10 @@ writers. These checks do not isolate the process from other local programs.
   queries local drive types and Windows attributes through that interpreter.
   If the probe fails, Windows paths remain unavailable.
 
-The versioned policy ships as `mcp_fs_policy.py` and `mcp_windows.py` with a shared
-conformance suite. Keep these files identical across the six repositories.
+The versioned policy ships as `mcp_fs_policy.py` and `mcp_windows.py` with a
+shared conformance suite. Check each server's grants with `list_roots`.
+Servers with the same policy version can report different diagnostics.
+For example, Archive can report an empty or unavailable drive inventory.
 
 ## Convert archives and extract folders
 
