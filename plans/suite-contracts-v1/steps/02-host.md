@@ -1,6 +1,6 @@
 ---
 id: 02-host
-status: pending
+status: done
 depends_on: [01-discovery]
 touches:
   - tool_policy.py
@@ -11,9 +11,9 @@ lane: none
 requirements: [R2, R3, R4, R5]
 gate: .venv/bin/python -m unittest -v test_suite_host test_tool_policy test_host test_handoff test_suite_discovery
 test_level: full
-claimed_by: ""
-claimed_at: ""
-evidence: "2027-01-01 MST (2027-01-02 UTC) at 269ce24a91280c38ed3488f6fb2d6c0551225624. Gate exit 0. 32 tests. No skips. See Verification."
+claimed_by: codex cli-default
+claimed_at: "2027-01-02T02:28:00Z"
+evidence: gate passed 2027-01-02 at tree db90a4901cc8 (driver-verified)
 ---
 
 # Enforce the reviewed routes
