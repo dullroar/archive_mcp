@@ -200,6 +200,13 @@ class ToolFailure(Rejected):
         if not isinstance(code, str) or not re.fullmatch('[a-z][a-z0-9_]{0,63}', code):
             code = 'tool_failed'
         self.server, self.tool, self.code = server, tool, code
+        self.reason = None
+        if server == 'metadata' and tool in ('read_metadata', 'verify_metadata_record'):
+            reason = value.get('reason')
+            if reason in ('field_source_limit', 'record_source_limit', 'header_limit', 'box_limit',
+                          'deadline', 'truncated_box', 'truncated_handler', 'fragmented_movie',
+                          'movie_layout', 'movie_format', 'invalid_box_size', 'hydration_disabled', 'source_changed'):
+                self.reason = reason
         stage = error.get('stage') if isinstance(error, dict) else None
         if tool == 'generate_thumbnail' and stage in ('source_probe', 'seek', 'encode', 'derivative_probe', 'publish'):
             code = f'{stage}.{code}'
