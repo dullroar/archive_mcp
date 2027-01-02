@@ -687,3 +687,47 @@ snapshot in `expected` before considering ZIP retirement. Check
 review. The links record substitutions. They cannot recreate a missing
 frame or the original encoding. Keep the ZIP for byte-exact recovery
 unless an independent exact restore map covers those bytes.
+
+## MCP-70 — Retry large movie metadata checks
+
+Use `movie_review` with the private Python host. Keep source and record
+artifacts from the verified intake manifest. Both files must be local and
+readable by the metadata server. The adapter never requests hydration.
+It accepts MOV and MP4. It does not create a record or change the source.
+
+```python
+from movie_review import legacy_hold, plan, review
+
+caps = await host.call('metadata', 'capabilities')
+fields = ['width', 'height', 'duration', 'capture_date']
+# Use this import only for a confirmed old read_metadata size failure.
+prior = legacy_hold(source, fields, 'read_metadata')
+decision = plan(source, fields, caps, previous=prior)
+if decision['status'] == 'ready':
+    receipt = await review(host, source, record, fields, previous=prior)
+```
+
+- Supply the fields required by the existing intake check. Use one to
+  eight distinct names. Use one native capability response to filter a
+  queue. Planning does not read the files. Keep the earlier hold when
+  the result is `skipped`. Retain the original reason and limit until
+  a relevant change clears the block.
+- For a confirmed old private record size failure, pass
+  `preserve_metadata` or `verify_metadata_record` to `legacy_hold`.
+  This imports the old 1 GiB threshold. The old field threshold was
+  64 MiB. Do not import a generic timeout, header error or quality hold
+  as a size failure. For new jobs, omit `previous` on the first check.
+  Save the returned receipt privately. Supply it as `previous` for a
+  capability retry with the same source, occurrence and field selection.
+- If the private record is missing, use the normal separate preview,
+  approval, apply and readback process. Never replay a write as a retry.
+  Supply the verified record as an `Artifact`. The host checks both
+  artifacts, the field evidence and the private record byte proof. It
+  keeps a digest of the field evidence. Values stay private.
+- A `hold` or `skipped` result gives no approval. This includes missing
+  or conflicting fields, unknown boxes, timed tracks, stale files and
+  unverifiable records. Reconcile the cause before any new check.
+  `headers_verified` covers the requested headers only. In-band data
+  remains unexamined. Keep the original at this stage. Continue all
+  stream, quality, comparison, sidecar and retention checks separately.
+  No result authorizes removal.
