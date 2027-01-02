@@ -14,7 +14,7 @@ gate: python3 scripts/build_indexes.py && python3 scripts/check_context.py && .v
 test_level: full
 claimed_by: ""
 claimed_at: ""
-evidence: ""
+evidence: "2027-01-01. Implementation f35e2b82f33fa50d8cfb4cb4f2ef45ccc24fc2d9. See Verification below."
 ---
 
 # Extend archive discovery
@@ -46,6 +46,44 @@ existing smoke assertions and all platform diagnostics.
 
 Record the gate, result, revision, date and skips in evidence.
 Keep the gate, scope, seed fixtures and existing assertions intact.
+
+## Verification
+
+On 2027-01-01, `git status --short --branch` showed a clean step branch.
+`git log -5 --oneline` showed seed revision `01f980b`. No earlier step
+work was present. The implementation commit is
+`f35e2b82f33fa50d8cfb4cb4f2ef45ccc24fc2d9`.
+
+- `python3 scripts/plan_preflight.py plans/suite-contracts-v1` returned 0.
+  It found no errors or notes.
+- `python3 scripts/build_indexes.py` returned 0. It added the plan to
+  `plans/AGENTS.md`. `python3 scripts/check_context.py` returned 0.
+- `cmp plans/suite-contracts-v1/fixtures/suite_advertise.py suite_advertise.py`
+  returned 0. In-process checks with `.venv/bin/python -c` found that
+  only the old capabilities schema differed. All 17 schema digests then
+  matched. The embedded roster and example matched both seed JSON files.
+- `timeout 60 .venv/bin/python -m unittest -v test_suite_discovery`
+  timed out in the sandbox during stdio setup (exit 124).
+  `timeout 5 .venv/bin/python -c 'import anyio; print(anyio.run(anyio.to_thread.run_sync, lambda: True))'`
+  also returned 124 there. It printed `True` outside the sandbox.
+  The same focused test command then ran 3 tests outside the sandbox.
+  It returned 0.
+- `timeout 90 .venv/bin/python -m unittest -v test_suite_discovery`
+  returned 0 for 5 tests after the extraction tests were added.
+  `timeout 90 .venv/bin/python -m unittest -v test_suite_discovery.Discovery.test_selected_route_handoff test_suite_discovery.Discovery.test_extraction_scope`
+  returned 0 for both tests.
+- `python3 scripts/build_indexes.py && python3 scripts/check_context.py && .venv/bin/python -m unittest -v test_suite_discovery test_jobs test_album_spaces test_fs_policy`
+  ran in order. Each command returned 0. The five context checks
+  reported OK. The test command ran outside the sandbox. It ran 21 tests
+  in 25.813 seconds with no failures, errors or skips.
+- `git diff --check` and `git diff --cached --check` returned 0.
+  `git diff --cached --stat` listed only the five declared paths.
+  `git add` and `git commit` returned 0. `git rev-parse HEAD` confirmed
+  the implementation revision. The worktree was clean after the commit.
+
+The tests used real archive stdio and a synthetic GPX peer. The parent
+checks live peer calls. The driver runs the full level, including smoke.
+These checks remain outside this focused gate.
 
 ## Resume notes
 
