@@ -1,5 +1,7 @@
 """MCP-19 reproducible contract, receipt, cancellation and invalidation checks."""
+import os
 from types import SimpleNamespace
+from unittest.mock import patch
 from unittest import IsolatedAsyncioTestCase
 import tempfile
 from pathlib import Path
@@ -9,6 +11,42 @@ from intake import Rejected
 
 
 class Coordinator(IsolatedAsyncioTestCase):
+    def test_receipt_replacement_reuses_one_snapshot(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp).resolve()
+            host = Host({}, {'job': root}, {}, root / 'state.json')
+            host.save()
+            host.receipts = {'one': {'status': 'verified'}}
+            attempted = []
+            replace = os.replace
+
+            def sharing_violation(staged, destination):
+                attempted.append((staged, destination, Path(staged).read_bytes()))
+                if len(attempted) < 3:
+                    self.assertEqual(destination.read_bytes(), b'{}')
+                    error = PermissionError()
+                    error.winerror = 5 if len(attempted) == 1 else 32
+                    raise error
+                replace(staged, destination)
+
+            with patch('host.os.replace', side_effect=sharing_violation):
+                host.save()
+            self.assertEqual(len(attempted), 3)
+            self.assertEqual(len(set(attempted)), 1)
+            self.assertEqual(Host({}, host.roots, {}, host.state).receipts, host.receipts)
+
+    def test_state_replacement_stops_on_persistent_or_other_errors(self):
+        for code, count in ((5, 7), (32, 7), (123, 1), (None, 1)):
+            error = PermissionError()
+            if code:
+                error.winerror = code
+            with self.subTest(code=code), patch('host.os.replace', side_effect=error) as replace:
+                with patch('host.time.sleep') as wait, self.assertRaises(PermissionError):
+                    Host.replace_state('staged', 'destination')
+                self.assertEqual(replace.call_count, count)
+                self.assertEqual(wait.call_count, count - 1)
+                self.assertLessEqual(sum(c.args[0] for c in wait.call_args_list), 0.32)
+
     async def test_mcp_19(self):
         with tempfile.TemporaryDirectory() as folder:
             root = Path(folder).resolve()
