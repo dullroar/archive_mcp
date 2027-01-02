@@ -7,6 +7,8 @@ from importlib.metadata import version as package_version
 from typing import Any, Annotated, Literal
 
 from mcp.server import MCPServer
+from mcp.server.mcpserver.exceptions import ToolError
+from mcp.types import CallToolResult, TextContent
 from pydantic import BaseModel, ConfigDict, Field
 
 import mcp_fs_policy as fs
@@ -18,8 +20,50 @@ import extraction
 import intake
 import jobs
 import inventories
+import suite_advertise
+from suite_descriptors import DESCRIPTORS
 
-mcp = MCPServer('archive', version=package_version('mcp'), log_level='WARNING')
+DISCOVERY_FIELDS = {
+    'contract_version': {'type': 'integer', 'const': 1, 'default': None},
+    'tool': {'type': 'string', 'pattern': '^[a-z][a-z0-9_-]{0,63}$', 'default': None},
+    'limit': {'type': 'integer', 'minimum': 1, 'maximum': 100, 'default': 20},
+    'cursor': {'type': 'string', 'minLength': 1, 'maxLength': 4096, 'default': None},
+}
+
+
+class ArchiveServer(MCPServer):
+    """Handle discovery before the SDK fills defaults or discards extra fields."""
+
+    async def list_tools(self):
+        tools = await super().list_tools()
+        for tool in tools:
+            if tool.name == 'capabilities':
+                schema = tool.input_schema
+                tool.input_schema = dict(schema, properties=DISCOVERY_FIELDS | schema['properties'])
+        return tools
+
+    async def call_tool(self, name, arguments, context=None):
+        if name in ('cache_extraction_plan', 'run_extraction_job') and (
+                'recover_album_spaces' in arguments or 'recover_album_periods' in arguments):
+            raise ToolError('selection')
+        if name == 'capabilities':
+            query = arguments.copy()
+            options = fs.pop_options(query)
+            try:
+                with fs.scope(**options):
+                    if query:
+                        tools = await self.list_tools()
+                        schemas = {t.name: (t.input_schema, t.output_schema) for t in tools}
+                        protocol = context.protocol_version if context else suite_advertise.REVIEWED_PROTOCOL
+                        result = discovery(schemas, protocol, query)
+                        return CallToolResult(structured_content=result,
+                                              content=[TextContent(type='text', text=json.dumps(result))])
+            except fs.Denied as exc:
+                raise ToolError(exc.code) from exc
+        return await super().call_tool(name, arguments, context)
+
+
+mcp = ArchiveServer('archive', version=package_version('mcp'), log_level='WARNING')
 VERSION = '0.8.0'
 Identifier = Annotated[str, Field(min_length=1, max_length=128)]
 Name = Annotated[str, Field(min_length=1, max_length=2048)]
@@ -60,7 +104,7 @@ def records(items):
     return [i.model_dump() for i in items]
 
 
-def guarded(fn):
+def checked(fn):
     @functools.wraps(fn)
     def invoke(*args, **kwargs):
         try:
@@ -71,7 +115,16 @@ def guarded(fn):
             return {'error': 'invalid_archive'}
         except (ValueError, OSError) as exc:
             return {'error': intake.error(exc)}
-    return mcp.tool(structured_output=True)(fs.scoped(invoke))
+    return invoke
+
+
+def guarded(fn):
+    return mcp.tool(structured_output=True)(fs.scoped(checked(fn)))
+
+
+@checked
+def discovery(schemas, protocol, query):
+    return suite_advertise.page('archive', DESCRIPTORS, schemas, protocol, query)
 
 
 @mcp.tool(structured_output=True)
