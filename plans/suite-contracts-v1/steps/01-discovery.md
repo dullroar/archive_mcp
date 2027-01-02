@@ -1,6 +1,6 @@
 ---
 id: 01-discovery
-status: pending
+status: done
 depends_on: []
 touches:
   - plans/AGENTS.md
@@ -12,9 +12,9 @@ lane: none
 requirements: [R1, R2]
 gate: python3 scripts/build_indexes.py && python3 scripts/check_context.py && .venv/bin/python -m unittest -v test_suite_discovery test_jobs test_album_spaces test_fs_policy
 test_level: full
-claimed_by: ""
-claimed_at: ""
-evidence: "2027-01-01. Implementation f35e2b82f33fa50d8cfb4cb4f2ef45ccc24fc2d9. See Verification below."
+claimed_by: codex cli-default
+claimed_at: "2027-01-02T02:08:11Z"
+evidence: gate passed 2027-01-02 at tree af18685ab3dc (driver-verified)
 ---
 
 # Extend archive discovery
