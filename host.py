@@ -1,5 +1,6 @@
 """MCP-19 local coordinator. Trusted host bindings supply all arguments and roots."""
 import asyncio
+import hashlib
 import json
 import os
 import re
@@ -19,7 +20,8 @@ from pydantic import BaseModel, ConfigDict, Field
 
 import mcp_fs_policy as fs
 from transport import environment, process_streams, StartupError
-from intake import Rejected, digest, identity, locate, plain, require
+from intake import Rejected, component, digest, identity, locate, plain, require
+from suite_advertise import valid_request
 
 from tool_policy import ALLOWED, READS, REGISTRY
 
@@ -220,6 +222,248 @@ def artifact(roots, root, path, media_type, producer, occurrence, lifetime='job'
                     media_type=media_type, producer=producer, occurrence=occurrence, lifetime=lifetime)
 
 
+def _check_pandoc(tool, native):
+    text = native['result'] if isinstance(native, dict) else native
+    require(isinstance(text, str), 'bad_result')
+    if not any(line.startswith('Error:') or '→ Error:' in line for line in text.splitlines()):
+        return
+    failure = Rejected('conversion_failed')
+    if tool == 'pandoc_convert':
+        # Count ASCII JSON bytes. Keep the native value only on this rejection.
+        try:
+            encoded = json.dumps(native, ensure_ascii=True, allow_nan=False, separators=(',', ':'))
+        except (TypeError, ValueError, OverflowError, RecursionError):
+            pass
+        else:
+            if len(encoded) <= 16 * 1024**2:
+                failure.private_result = native
+    raise failure
+
+
+# Validate the private v1 records before trusting a native result.
+WEBP_SCHEMA = json.loads(r'''{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Private WebP preservation evidence v1",
+  "description": "Validate the shape before the decision. Negative observations are valid evidence. Never publish this object. Reject duplicate JSON keys before validation.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["contract_version","preview","transfer","source_record","pixels","embedded"],
+  "properties": {
+    "contract_version": {"type":"integer","const":1},
+    "preview": {"$ref":"#/$defs/preview"},
+    "transfer": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["status","preview_sha256","encoder","writer","final","redacted"],
+      "properties": {
+        "status": {"$ref":"#/$defs/status"},
+        "preview_sha256": {"$ref":"#/$defs/hash"},
+        "encoder": {"$ref":"#/$defs/tool"},
+        "writer": {"$ref":"#/$defs/tool"},
+        "final": {"$ref":"#/$defs/file"},
+        "redacted": {"type":"boolean"}
+      }
+    },
+    "source_record": {
+      "description": "The sidecar check covers the source only.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["status","source_sha256","record_sha256"],
+      "properties": {"status":{"$ref":"#/$defs/status"},"source_sha256":{"$ref":"#/$defs/hash"},"record_sha256":{"$ref":"#/$defs/hash"}}
+    },
+    "pixels": {
+      "$ref": "#/$defs/readback",
+      "unevaluatedProperties": false,
+      "required": ["source","final","lossless","coverage"],
+      "properties": {
+        "source": {"$ref":"#/$defs/decode"},
+        "final": {"$ref":"#/$defs/decode"},
+        "lossless": {"type":"boolean"},
+        "coverage": {"enum":["full_rgba8_including_transparent_rgb","partial","unknown"]}
+      }
+    },
+    "embedded": {
+      "$ref": "#/$defs/readback",
+      "unevaluatedProperties": false,
+      "required": ["origin","inventory"],
+      "properties": {"origin":{"enum":["final_webp","sidecar","staged","unknown"]},"inventory":{"$ref":"#/$defs/inventory"}}
+    }
+  },
+  "$defs": {
+    "hash": {"type":"string","pattern":"^[a-f0-9]{64}$","maxLength":64},
+    "positive": {"type":"integer","minimum":1},
+    "status": {"enum":["verified","absent","unavailable","unreadable","changed","unsupported","partial","failed","unknown"]},
+    "file": {"type":"object","additionalProperties":false,"required":["size","sha256"],"properties":{"size":{"$ref":"#/$defs/positive"},"sha256":{"$ref":"#/$defs/hash"}}},
+    "tool": {
+      "description": "Use the canonical implementation ID and exact version of the backend.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id","version"],
+      "properties": {"id":{"type":"string","pattern":"^[a-z][a-z0-9_.-]{0,63}$"},"version":{"type":"string","pattern":"^[0-9a-zA-Z][0-9a-zA-Z.+_-]{0,127}$"}}
+    },
+    "preview": {
+      "description": "Pin the SHA-256 of the complete approved private preview. Use sorted keys, ASCII JSON, no spaces and integer numbers. token_sha256 binds the native preview.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["policy","source","record_sha256","staged","inventory","tools","private","token_sha256"],
+      "properties": {
+        "policy": {"const":"webp-preserve-v1"},
+        "source": {"$ref":"#/$defs/file"},
+        "record_sha256": {"$ref":"#/$defs/hash"},
+        "staged": {"$ref":"#/$defs/file"},
+        "inventory": {"$ref":"#/$defs/inventory"},
+        "tools": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["encoder","writer","pixel_reader","metadata_reader"],
+          "properties": {"encoder":{"$ref":"#/$defs/tool"},"writer":{"$ref":"#/$defs/tool"},"pixel_reader":{"$ref":"#/$defs/tool"},"metadata_reader":{"$ref":"#/$defs/tool"}}
+        },
+        "private": {"type":"boolean"},
+        "token_sha256": {"$ref":"#/$defs/hash"}
+      }
+    },
+    "readback": {
+      "description": "Reopen the final bytes. Bind the observation to the approved inventory, policy and versions.",
+      "type": "object",
+      "required": ["status","preview_sha256","source_sha256","final_sha256","reader"],
+      "properties": {
+        "status": {"$ref":"#/$defs/status"},
+        "preview_sha256": {"$ref":"#/$defs/hash"},
+        "source_sha256": {"$ref":"#/$defs/hash"},
+        "final_sha256": {"$ref":"#/$defs/hash"},
+        "reader": {"$ref":"#/$defs/tool"}
+      }
+    },
+    "decode": {
+      "description": "Hash all straight RGBA8 samples in row order before any transform. Report the effective orientation.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["layout","structure_valid","width","height","frames","orientation","color","samples","rgba_sha256"],
+      "properties": {
+        "layout": {"enum":["jpeg","png","webp","unsupported"]},
+        "structure_valid": {"type":"boolean"},
+        "width": {"$ref":"#/$defs/positive"},
+        "height": {"$ref":"#/$defs/positive"},
+        "frames": {"$ref":"#/$defs/positive"},
+        "orientation": {"type":"integer","minimum":1,"maximum":8},
+        "color": {"enum":["unprofiled_srgb","profiled","unknown","changed"]},
+        "samples": {"$ref":"#/$defs/positive"},
+        "rgba_sha256": {"$ref":"#/$defs/hash"}
+      }
+    },
+    "inventory": {
+      "description": "Each key identifies one category. Report every occurrence. Classify unlisted data as unknown. Report each omission in exclusions.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["fields","blocks","conflicts","exclusions"],
+      "properties": {
+        "fields": {
+          "type": "object",
+          "additionalProperties": {"$ref":"#/$defs/field"},
+          "required": ["title","capture_time","subseconds","offset","orientation","camera_make","camera_model","rights","keywords","gps"],
+          "maxProperties": 10
+        },
+        "blocks": {
+          "type": "object",
+          "additionalProperties": {"$ref":"#/$defs/block"},
+          "required": ["exif","xmp","iptc","icc","thumbnail","unknown","motion","ancillary"],
+          "maxProperties": 8
+        },
+        "conflicts": {"type":"boolean"},
+        "exclusions": {"type":"array","maxItems":256,"items":{"type":"string","minLength":1,"maxLength":128}}
+      }
+    },
+    "observation": {"enum":["absent","unavailable","unreadable","changed","unsupported","unknown"]},
+    "field": {
+      "description": "Hash each typed value in order. Preserve the exact representation, units and precision. Count tag occurrences separately from list elements.",
+      "oneOf": [
+        {"$ref":"#/$defs/observation"},
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["mode","namespace","representation","precision","unit","count","values_sha256"],
+          "properties": {
+            "mode": {"const":"typed"},
+            "namespace": {"enum":["exif","xmp.dc","xmp.exif","xmp.tiff","xmp.xmp"]},
+            "representation": {"enum":["ascii","utf8","uint16","rational"]},
+            "precision": {"type":"integer","minimum":0},
+            "unit": {"enum":["none","seconds","minutes","degrees"]},
+            "count": {"$ref":"#/$defs/positive"},
+            "values_sha256": {"type":"array","minItems":1,"maxItems":1024,"items":{"$ref":"#/$defs/hash"}}
+          }
+        }
+      ]
+    },
+    "block": {
+      "description": "Hash the exact metadata payload bytes. Exclude container framing.",
+      "oneOf": [
+        {"$ref":"#/$defs/observation"},
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["mode","count","sha256"],
+          "properties": {"mode":{"const":"bytes"},"count":{"$ref":"#/$defs/positive"},"sha256":{"$ref":"#/$defs/hash"}}
+        }
+      ]
+    }
+  }
+}''')
+_WEBP = {name: Draft202012Validator({'$defs': WEBP_SCHEMA['$defs'], **schema})
+         for name, schema in WEBP_SCHEMA['properties'].items()}
+
+
+async def transfer_webp(paired, destination, inventory, record, stage, approve):
+    """Show the full private preview to a trusted approver. Apply once in the same scope."""
+    require(_WEBP['source_record'].is_valid(record) and record['status'] == 'verified'
+            and inventory.get('status') == stage.get('status') == 'ok'
+            and inventory['source']['sha256'] == record['source_sha256'], 'incomplete')
+    observed = inventory['inventory']
+    require(observed['conflicts'] is False and observed['exclusions'] == [] and
+            all(value == 'absent' or isinstance(value, dict)
+                for group in ('fields', 'blocks') for value in observed[group].values()), 'incomplete')
+    options = dict(destination=destination, record_sha256=record['record_sha256'],
+                   encoder=stage['encoder'], pixel_reader=stage['pixel_reader'])
+    result = await paired('transfer_webp_metadata', preview=True, **options)
+    require(result.get('status') == 'preview' and isinstance(result.get('preview'), dict)
+            and isinstance(result.get('preview_token'), str) and result['preview_token'], 'missing_preview')
+    preview, token = result['preview'], result['preview_token']
+    require(_WEBP['preview'].is_valid(preview), 'bad_preview')
+    tools = preview['tools']
+    require(preview.get('private') is True and
+            preview == dict(policy='webp-preserve-v1', private=True, source=inventory['source'],
+                            inventory=inventory['inventory'], staged=stage['staged'], tools=tools,
+                            record_sha256=record['record_sha256'],
+                            token_sha256=hashlib.sha256(token.encode()).hexdigest()) and
+            tools['encoder'] == stage['encoder'] and tools['pixel_reader'] == stage['pixel_reader'] and
+            tools['pixel_reader']['id'] != tools['metadata_reader']['id'] and
+            {tools['pixel_reader']['id'], tools['metadata_reader']['id']}.isdisjoint(
+                {tools['encoder']['id'], tools['writer']['id']}),
+            'stale_preview')
+    pin = identity(preview)
+    require(await approve(preview) == pin == identity(preview), 'approval_required')
+    result = await paired('transfer_webp_metadata', preview=False, expected_preview=token,
+                          preview_sha256=pin, **options)
+    receipt = result.get('transfer')
+    require(result.get('status') == 'ok' and _WEBP['transfer'].is_valid(receipt) and
+            receipt == dict(status='verified', preview_sha256=pin, encoder=tools['encoder'],
+                            writer=tools['writer'], final=result['destination'], redacted=False), 'invalid_transfer')
+    return result
+
+
+def check_webp_readback(preview, approved_sha256, final, pixels, embedded):
+    """Match both private receipts to the saved approval. Only the parent decides eligibility."""
+    require(_WEBP['preview'].is_valid(preview) and identity(preview) == approved_sha256, 'stale_preview')
+    require(_WEBP['pixels'].is_valid(pixels) and _WEBP['embedded'].is_valid(embedded), 'incomplete')
+    for receipt, reader in ((pixels, 'pixel_reader'), (embedded, 'metadata_reader')):
+        require(receipt.get('status') == 'verified' and receipt.get('reader') == preview['tools'][reader]
+                and receipt.get('preview_sha256') == approved_sha256
+                and receipt.get('source_sha256') == preview['source']['sha256']
+                and receipt.get('final_sha256') == final['sha256'], 'stale_readback')
+    require(embedded.get('origin') == 'final_webp' and embedded.get('inventory') == preview['inventory']
+            and pixels.get('lossless') is True and pixels.get('coverage') == 'full_rgba8_including_transparent_rgb'
+            and pixels['final'] == dict(pixels['source'], layout='webp'), 'incomplete')
+
+
 class Host:
     """Serial execution. Callers supply reviewed adapters, never a shell or tool output program."""
 
@@ -243,6 +487,7 @@ class Host:
         contracts = {name: {tool: contract(clients, name, tool)
                             for tool in sorted(set(tools) & ALLOWED[name])}
                      for name, (_, tools, _) in clients.items()}
+        self._contracts = contracts
         launches = {k: [d['revision'], d['revision_status'], d['entry_sha256'], d['contract_fingerprint']]
                     for k, d in self.diagnostics.items()}
         policies = {f'{s}.{t}': [asdict(p), self.call_timeouts.get((s, t))]
@@ -333,6 +578,116 @@ class Host:
             report['staged'][name] = dict(path=leaf, sha256=sha)
         return report
 
+    async def handoff(self, ref, producer, consumer):
+        """Check the exact output receipt and both current grants before a peer reads it."""
+        receipt = self.receipts.get(producer.id, {})
+        require(ref.producer == producer.id and receipt.get('status') == 'verified' and
+                ref.model_dump() in receipt.get('outputs', []), 'missing_receipt')
+        require(receipt.get('policy') == self.policy == identity(self.local_policy) and
+                receipt.get('fleet') == self.snapshot and
+                (receipt.get('version'), receipt.get('contract')) == (producer.version, producer.schema_digest) ==
+                contract(self.clients, producer.server, producer.tool), 'stale')
+        require(ref.root in self.roots, 'unknown_root')
+        root = self.roots[ref.root]
+        self._separate(root)
+        require(not Path(ref.path).is_absolute() and '..' not in Path(ref.path).parts, 'unsafe_path')
+        outputs = await self._grants(producer.server)
+        inputs = await self._grants(consumer)
+        path = root / ref.path
+        fs.locate(path, roots=outputs['output_roots'], output=True)
+        fs.locate(path, roots=inputs['input_roots'], discover=True)
+        require(plain(ref.verify(self.roots)).st_nlink == 1, 'link')
+        return path
+
+    async def _grants(self, server):
+        grants = await self.call(server, 'list_roots')
+        # A null root list would select the filesystem defaults.
+        for key in ('input_roots', 'output_roots'):
+            require(isinstance(grants.get(key), list) and
+                    all(isinstance(p, str) and Path(p).is_absolute() for p in grants[key]), 'invalid_grants')
+        return grants
+
+    def _separate(self, *folders):
+        state = self.state.absolute().parent
+        fs.check(state, output=True)
+        for i, folder in enumerate(folders):
+            for other in (state, *folders[:i]):
+                require(not folder.is_relative_to(other) and not other.is_relative_to(folder), 'overlap')
+
+    @asynccontextmanager
+    async def staged_pair(self, source, derivative, producer, server, scratch, output):
+        """Give a trusted binding one private scope for pair reads or preview and apply."""
+        require(all(key in self.roots for key in (source.root, derivative.root, scratch, output)),
+                'unknown_root')
+        work, dst = self.roots[scratch], self.roots[output]
+        self._separate(self.roots[source.root], self.roots[derivative.root], work, dst)
+        other = await self.handoff(derivative, producer, server)
+        original = self.roots[source.root] / source.path
+        grants = await self._grants(server)
+        # Separate grants cannot be combined to read a pair.
+        roots = [Path(p) for p in grants['input_roots']
+                 if all(path.is_relative_to(Path(p)) for path in (original, other, work))]
+        for path in (original, other, work):
+            fs.locate(path, roots=roots, discover=True)
+        for path in (work, dst):
+            fs.locate(path, roots=grants['output_roots'], output=True)
+        source.verify(self.roots)
+        require(plain(original).st_nlink == 1 and
+                not original.samefile(other) and original.name != other.name, 'alias')
+        with tempfile.TemporaryDirectory(dir=work) as name:
+            folder = Path(name)
+            copies = [(source, original), (derivative, other)]
+            for ref, path in copies:
+                with path.open('rb') as src, (folder / path.name).open('xb') as dest:
+                    shutil.copyfileobj(src, dest)
+
+            def verify():
+                fs.check(folder, discover=True)
+                for ref, path in copies:
+                    fs.check(path, discover=True)
+                    ref.verify(self.roots)
+                    copy = locate(folder, path.name)
+                    require(plain(copy).st_nlink == 1 and copy.stat().st_size == ref.size and
+                            digest(copy) == ref.sha256, 'changed')
+
+            async def paired(tool, **options):
+                role = {'verify_metadata_record': 'record', 'verify_webp_pixels': 'final',
+                        'verify_webp_metadata': 'final', 'transfer_webp_metadata': 'staged'}[tool]
+                require(not options.keys() & {'include_hidden', 'allow_hydration', 'allow_appdata_write',
+                                              'input_root', 'output_root', 'source', role}, 'unexpected_input')
+                if role == 'staged':
+                    if options.get('preview', True):
+                        require(not options.keys() & {'expected_preview', 'preview_sha256'}, 'unexpected_input')
+                    else:
+                        require(options.get('expected_preview') and options.get('preview_sha256'),
+                                'approval_required')
+                        require(await self._grants(server) == grants, 'stale_grants')
+                    target = dst / component(options.get('destination'))
+                    fs.locate(target, roots=grants['output_roots'], output=True)
+                    require(not os.path.lexists(target), 'existing_destination')
+                if role == 'final':
+                    require(options.get('source_sha256') == source.sha256 and
+                            options.get('final_sha256') == derivative.sha256, 'changed')
+                verify()
+                try:
+                    result = await self.call(server, tool, input_root=str(folder), output_root=str(dst),
+                                             source=original.name, **{role: other.name}, **options)
+                finally:
+                    verify()
+                if role == 'staged' and options.get('preview', True):
+                    preview = result.get('preview', {})
+                    require(isinstance(preview, dict) and not os.path.lexists(target) and
+                            preview.get('source') == dict(size=source.size, sha256=source.sha256) and
+                            preview.get('staged') == dict(size=derivative.size, sha256=derivative.sha256),
+                            'stale_preview')
+                elif role == 'staged':
+                    fs.check(target, discover=True)
+                    require(plain(target).st_nlink == 1 and result.get('destination') ==
+                            dict(size=target.stat().st_size, sha256=digest(target)), 'changed')
+                return result
+
+            yield paired
+
     def save(self):
         with tempfile.NamedTemporaryFile(dir=self.state.parent, delete=False, mode='w') as f:
             json.dump(self.receipts, f, sort_keys=True)
@@ -371,8 +726,14 @@ class Host:
             for obj in receipt.get('outputs', []):
                 Artifact.model_validate(obj).verify(self.roots)
 
-    async def call(self, server, tool, **args):
-        contract(self.clients, server, tool)
+    async def call(self, server, *selector, **args):
+        """A positional selector leaves the native discovery filter in args."""
+        if len(selector) > 1 or not selector and 'tool' not in args:
+            raise TypeError('expected one tool selector')
+        tool = selector[0] if selector else args.pop('tool')
+        live = contract(self.clients, server, tool)
+        require(server in self.clients, 'missing_server')
+        require(live == self._contracts.get(server, {}).get(tool), 'contract_changed')
         policy = REGISTRY[server, tool]
         require(not _retry_scope.get() or policy.retryable and not args.get('allow_hydration'),
                 'non_idempotent')
@@ -380,6 +741,9 @@ class Host:
         desc = tools[tool]
         require(set(args) <= set(desc.input_schema.get('properties', {})), 'unexpected_input')
         require(Draft202012Validator(desc.input_schema).is_valid(args), 'schema_mismatch')
+        if tool == 'capabilities':
+            query = {k: v for k, v in args.items() if k in ('contract_version', 'tool', 'limit', 'cursor')}
+            require(not query or valid_request(query), 'schema_mismatch')
         timeout = self.call_timeouts.get((server, tool), policy.timeout_seconds)
         result = await asyncio.wait_for(session.call_tool(tool, args), timeout)
         value = result.structured_content
@@ -390,17 +754,16 @@ class Host:
             require(Draft202012Validator(desc.output_schema).is_valid(value), 'bad_result')
         if value is None:
             require(len(result.content) == 1, 'bad_result')
-            text = result.content[0].text
+            text = getattr(result.content[0], 'text', None)
+            require(isinstance(text, str), 'bad_result')
             if server == 'pandoc':
-                require(not any(line.startswith('Error:') or '→ Error:' in line
-                                for line in text.splitlines()), 'conversion_failed')
+                _check_pandoc(tool, text)
                 value = dict(status='ok', text=text)
             else:
                 value = json.loads(text)
         require(isinstance(value, dict), 'bad_result')
-        if server == 'pandoc' and isinstance(value.get('result'), str):
-            require(not any(line.startswith('Error:') or '→ Error:' in line
-                            for line in value['result'].splitlines()), 'conversion_failed')
+        if server == 'pandoc' and 'result' in value:
+            _check_pandoc(tool, value)
         if value.get('error') or value.get('status') == 'error' or value.get('ok') is False:
             raise ToolFailure(server, tool, value)
         return value
