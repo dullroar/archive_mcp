@@ -24,8 +24,8 @@ class Policies(IsolatedAsyncioTestCase):
 
     def test_fleet_coverage(self):
         self.assertEqual({k: len(v) for k, v in ALLOWED.items()}, {
-            'archive': 17, 'ffmpeg': 20, 'metadata': 32, 'gpx': 14,
-            'mbox': 8, 'pandoc': 3, 'vips': 32})
+            'archive': 17, 'ffmpeg': 21, 'metadata': 35, 'gpx': 16,
+            'mbox': 8, 'pandoc': 4, 'vips': 33})
         for (server, tool), policy in REGISTRY.items():
             self.assertEqual(contract(self.clients, server, tool)[0], '1')
             self.assertGreater(policy.timeout_seconds, 60)
