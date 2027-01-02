@@ -7,6 +7,7 @@ import re
 import shutil
 import subprocess
 import tempfile
+import time
 from contextlib import AsyncExitStack, asynccontextmanager
 from contextvars import ContextVar
 from dataclasses import asdict
@@ -695,12 +696,26 @@ class Host:
 
             yield paired
 
+    @staticmethod
+    def replace_state(staged, destination):
+        """Publish one local state snapshot, never replay the operation it records."""
+        # A concurrent poll can still have the previous file open on Windows.
+        # Retry only this rename, for at most 315 ms of total backoff.
+        for pause in (0.005, 0.010, 0.020, 0.040, 0.080, 0.160, None):
+            try:
+                os.replace(staged, destination)
+                return
+            except PermissionError as exc:
+                if pause is None or getattr(exc, 'winerror', None) not in (5, 32):
+                    raise
+                time.sleep(pause)
+
     def save(self):
         with tempfile.NamedTemporaryFile(dir=self.state.parent, delete=False, mode='w') as f:
             json.dump(self.receipts, f, sort_keys=True)
             f.flush()
             os.fsync(f.fileno())
-        os.replace(f.name, self.state)
+        self.replace_state(f.name, self.state)
 
     def plan(self, manifest):
         require(manifest.policy_digest == self.policy == identity(self.local_policy), 'policy_changed')
